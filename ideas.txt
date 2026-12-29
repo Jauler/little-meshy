@@ -19,3 +19,4 @@ Things to maybe do. One per line, newest at the bottom. Delete when done or drop
 - Endpoint provider that finds peers in the LAN by mDNS or something similar, so that members near each other can connect without the hub
 - Automatic start on Android after a reboot: support always-on VPN, which is turned off in the manifest (SUPPORTS_ALWAYS_ON)
 - Names: reach devices as "laptop" instead of by address. libtelio's telio-dns has a resolver in the tunnel (Device::enable_magic_dns): it answers for all peers by hostname, which we already set, and forwards the rest to other servers. The ending .nord is fixed in device.rs. What's left is telling the OS to ask it: systemd-resolved on Linux, VpnService.addDnsServer on Android
+- Log collector for analysing failures, which should run mostly automatically
