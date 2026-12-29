@@ -1,6 +1,8 @@
 # Membership and discovery
 
-Status: **open.** For now every node reads the same hand-written `network.toml`. Everything
+Status: **our own server, being planned.** Nord's relays probe every 15 s, which keeps a
+phone's modem on, see [battery.md](battery.md). For now every node reads the same
+hand-written `network.toml`. Everything
 about Nord's API below comes from client code (`clis/tcli/src/nord.rs`) and libtelio's test
 mock unless noted, and hasn't been tried against the real API.
 
@@ -22,8 +24,8 @@ mock unless noted, and hasn't been tried against the real API.
 | Own features in membership | Not possible, only between nodes | Possible |
 | To run and protect | Nothing | A public server |
 
-The owner is leaning to neither yet. The device limit speaks against Nord, the missing STUN
-over WireGuard and the server to maintain against our own node. Until then, nodes on
+Decided against Nord because of battery use and the device limit. The missing STUN over
+WireGuard becomes part of our server, see [stun.md](stun.md). Until it exists, nodes on
 different networks need a relay that all of them can reach.
 
 If it's Nord: members, keys, mesh IPs, relays and STUN come from there, and everything else
