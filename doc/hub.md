@@ -3,9 +3,10 @@
 `meshy-hub` keeps the list of members and hands it out, and relays packets between members
 that have no direct path. It runs on a public server, behind nginx.
 
-Status: the API, the relay and the command line are implemented. **Nodes don't use it yet**, they
-still read `network.toml`. Missing: `meshy join` and joining in the app, the QR code,
-answering STUN ([stun.md](stun.md)), the web page, and a setup for the server.
+Status: the API, the relay, the command line and the web page are implemented. **Nodes don't
+use it yet**, they still read `network.toml`. Missing: `meshy join` and joining in the app,
+answering STUN ([stun.md](stun.md)), traffic and paths on the web page, and a setup for the
+server.
 
 ## Trying it
 
@@ -18,14 +19,16 @@ public_ip = "192.0.2.1"
 
 Then `meshy-hub run`, and next to it `meshy-hub invite phone`, `list` and `remove phone`.
 
-## Two interfaces
+## Three interfaces
 
 | For | Socket | Reachable |
 |---|---|---|
 | Devices | TCP 8080 | Public, nginx passes `/v1/` and `/derp` to it |
 | The admin | `/run/meshy-hub.sock` | Only for the user that runs the hub |
+| The web page | TCP, `web_listen`, off by default | Through nginx, which asks for a password |
 
-**Why separate sockets:** a mistake in the nginx config can't open the admin interface.
+**Why separate sockets:** passing the wrong path to the devices' port can't open the admin
+interface. `web_listen` must never be reachable directly, as the hub has no passwords itself.
 
 What is said is in `meshy_core::hub`, for devices and hub alike, so both use the same code.
 
@@ -54,6 +57,34 @@ What is said is in `meshy_core::hub`, for devices and hub alike, so both use the
 - **Members are addressed by key, not by name.** A name can be given to another device, and
   a repeated request must not hit that one.
 - The `ETag` is made from the content. It changes with the relays too, and survives restarts.
+
+## Settings for devices
+
+`meshy_core::settings` has the values, their limits, and turns them into libtelio's features.
+
+- **One set for all devices, plus single values in which a device differs.** Most battery
+  settings only help when all devices share them ([battery.md](battery.md)).
+- A device gets the combined settings with the network. It reports which ones it tried, by
+  `Settings::id`, and what went wrong. Reports aren't saved, devices repeat them.
+- **libtelio only takes features when it starts**, so changed ones need a new tunnel. The
+  page says so before saving.
+- `extra` is merged over the rest without checking it, for features we have no setting for.
+
+## The web page
+
+React and TypeScript in `crates/meshy-hub/web`, built by `./dev web` and included in the
+binary, so the server needs neither Node.js nor files. Without the build, the hub shows a
+text instead (`build.rs`), so Rust work doesn't need it.
+
+- **It has no rules of its own.** While someone edits, it asks `settings/check` for problems
+  and for the result. `src/types.ts` is generated from the Rust types by `./dev types`, and a
+  test fails when it's outdated.
+- **Changes need the header `X-Meshy`.** Browsers send nginx's password along with requests
+  that other websites cause, but don't let those add a header unless we allow it.
+- It loads nothing from elsewhere, and the `Content-Security-Policy` enforces that. So no
+  inline scripts or styles in the HTML.
+- Colours are defined once, with `light-dark()`. Blue and orange are kept for direct and
+  relayed paths.
 
 ## Storage
 
@@ -112,6 +143,16 @@ location = /derp {
 - The timeouts must be longer than the 30 minutes a device can ask for.
 - Don't set `so_keepalive` to something short, as that would wake phones. It's off by default.
 
+The web page, with a password file made by `htpasswd -c /etc/nginx/meshy.htpasswd admin`:
+
+```nginx
+location /admin {
+    auth_basic "meshy";
+    auth_basic_user_file /etc/nginx/meshy.htpasswd;
+    proxy_pass http://127.0.0.1:8081;
+}
+```
+
 ## Tested
 
 By hand, with nginx and `meshyd` in containers. Not an automatic test yet: the E2E tests
@@ -125,5 +166,7 @@ implementation in Python, which confirms the description above.
 - **An idle node with the settings from [battery.md](battery.md) got no packet at all in 62 s**
   when it asked for 600 s. One that asked for 20 s got one every 20 s.
 - The hub used 4 to 6 MB of memory.
+- The web page in Chromium, by hand with a script: every button, both colour schemes, widths
+  of 390 and 1280 pixels, and the QR code with another reader. It has no automatic tests.
 
-Not tested: TLS in nginx, real networks, a real phone.
+Not tested: TLS in nginx, the password in front of the web page, real networks, a real phone.

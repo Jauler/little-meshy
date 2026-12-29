@@ -3,7 +3,6 @@ use crate::files::tests::Folder;
 use crate::relay::tests::Device;
 use axum::body::{to_bytes, Body};
 use axum::http::Method;
-use meshy_core::config::Mesh;
 use meshy_core::hub::authorization;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
@@ -85,7 +84,9 @@ impl TestHub {
             relay: Relay::default(),
             invite_lifetime: 3600,
             store: Mutex::new(Store::open(&folder.0.join("state.json")).unwrap()),
+            reports: Mutex::default(),
             now: || 1000,
+            started_at: 500,
         });
         Self { hub, folder }
     }
@@ -142,7 +143,7 @@ async fn a_device_joins_and_sees_the_network() {
     let answer = test.device(Method::GET, "/v1/network", Some(&key)).await;
     assert_eq!(answer.status, 200);
     assert_eq!(answer.headers[CONTENT_TYPE], "application/json");
-    let mesh: Mesh = answer.json();
+    let mesh = answer.json::<Current>().mesh;
     assert_eq!(mesh.node, node);
     assert_eq!(mesh.peers.len(), 1);
     assert_eq!(mesh.peers[0].key, phone.public());
@@ -221,7 +222,7 @@ async fn a_member_can_only_remove_itself() {
     let answer = test.device(Method::GET, "/v1/network", Some(&phone)).await;
     answer.failed(401);
     let answer = test.device(Method::GET, "/v1/network", Some(&laptop)).await;
-    assert!(answer.json::<Mesh>().peers.is_empty());
+    assert!(answer.json::<Current>().mesh.peers.is_empty());
 }
 
 #[tokio::test]
@@ -402,4 +403,173 @@ fn devices_choose_how_often_the_relay_wakes_them() {
         assert_eq!(relay_keepalive(&headers).as_secs(), seconds, "{header}");
     }
     assert_eq!(relay_keepalive(&HeaderMap::new()).as_secs(), 60);
+}
+
+#[tokio::test]
+async fn members_get_their_settings_and_report_back() {
+    let test = TestHub::new();
+    let (phone, laptop) = (test.member("phone").await, test.member("laptop").await);
+    let all = json!({"poll_minutes": 15});
+    let answer = test.admin(Method::PUT, "/v1/settings", Some(all)).await;
+    assert_eq!(answer.status, 204);
+    let own = format!("{}/settings", path(&phone));
+    let values = json!({"direct": "never"});
+    let answer = test.admin(Method::PUT, &own, Some(values)).await;
+    assert_eq!(answer.status, 204);
+
+    let settings = |key| {
+        let answer = test.device(Method::GET, "/v1/network", Some(key));
+        async { answer.await.json::<Current>().settings }
+    };
+    let of_phone = settings(&phone).await;
+    assert_eq!(of_phone.poll_minutes, 15);
+    assert_eq!(of_phone.features()["direct"], Value::Null);
+    let of_laptop = settings(&laptop).await;
+    assert_ne!(of_laptop.features()["direct"], Value::Null);
+
+    let applied = || async {
+        let list = test.admin(Method::GET, "/v1/members", None).await;
+        let list: Vec<MemberInfo> = list.json();
+        assert_eq!(list[0].overrides["direct"], "never");
+        list[0].applied.clone()
+    };
+    let report = |whose: &SecretKey, id: &str, problem: Option<&str>| {
+        let auth = authorization(&phone, &test.hub.key.public()).unwrap();
+        let (router, path) = (devices(test.hub.clone()), format!("{}/report", path(whose)));
+        let body = Some(json!({"settings": id, "problem": problem}));
+        async move {
+            let headers = [("authorization", auth.as_str())];
+            send(router, Method::PUT, &path, &headers, body).await
+        }
+    };
+    assert_eq!(applied().await, SettingsUse::Unknown);
+    let id = of_phone.id();
+    for (id, problem, expected) in [
+        ("older", None, SettingsUse::Waiting),
+        (&*id, None, SettingsUse::Applied),
+        (
+            &*id,
+            Some("no"),
+            SettingsUse::Refused {
+                problem: "no".into(),
+            },
+        ),
+    ] {
+        assert_eq!(report(&phone, id, problem).await.status, 204);
+        assert_eq!(applied().await, expected);
+    }
+    report(&laptop, &id, None).await.failed(403);
+    test.admin(Method::DELETE, &path(&phone), None).await;
+    assert!(test.hub.reports().is_empty());
+}
+
+#[tokio::test]
+async fn drafts_of_settings_are_checked() {
+    let test = TestHub::new();
+    let phone = test.member("phone").await.public();
+    let check = |member: Option<PublicKey>, values: Value| {
+        let draft = json!({ "member": member, "values": values });
+        test.admin(Method::POST, "/v1/settings/check", Some(draft))
+    };
+    for member in [None, Some(phone)] {
+        let same: Checked = check(member, json!({})).await.json();
+        assert!(same.problems.is_empty() && !same.new_tunnel);
+        // Only libtelio needs a new tunnel
+        let poll: Checked = check(member, json!({"poll_minutes": 1})).await.json();
+        assert!(!poll.new_tunnel);
+        let bad: Checked = check(member, json!({"endpoint_interval_secs": 300}))
+            .await
+            .json();
+        assert!(bad.new_tunnel && bad.problems.contains_key("endpoint_interval_secs"));
+        assert_eq!(bad.features["direct"]["endpoint_interval_secs"], 300);
+        check(member, json!({"colour": 1})).await.failed(400);
+    }
+    check(Some([9; 32].into()), json!({})).await.failed(404);
+    let bad = Some(json!({"poll_minutes": 0}));
+    let answer = test.admin(Method::PUT, "/v1/settings", bad.clone()).await;
+    answer.failed(400);
+    let own = format!("/v1/members/{}/settings", phone.to_url());
+    test.admin(Method::PUT, &own, bad).await.failed(400);
+    let settings: Settings = test.admin(Method::GET, "/v1/settings", None).await.json();
+    assert_eq!(settings, Settings::default());
+}
+
+#[tokio::test]
+async fn invites_can_last_shorter_or_longer() {
+    let test = TestHub::new();
+    let invite = |hours: u32| {
+        let body = json!({"name": format!("device{hours}"), "hours": hours});
+        test.admin(Method::POST, "/v1/invites", Some(body))
+    };
+    let created: CreatedInvite = invite(168).await.json();
+    assert_eq!(created.invite.expires_at, 1000 + 168 * 3600);
+    assert_eq!(created.qr, qr::draw(&created.token).unwrap());
+    for hours in [0, 169] {
+        invite(hours).await.failed(400);
+    }
+}
+
+#[tokio::test]
+async fn the_web_page_cannot_be_used_by_other_websites() {
+    let test = TestHub::new();
+    let router = || crate::web::web(test.hub.clone());
+    let page = send(router(), Method::GET, "/admin/", &[], None).await;
+    assert_eq!(page.status, 200);
+    assert_eq!(page.headers[CONTENT_TYPE], "text/html; charset=utf-8");
+    let policy = page.headers["content-security-policy"].to_str().unwrap();
+    assert!(policy.contains("frame-ancestors 'none'"));
+    let tag = page.headers[ETAG].to_str().unwrap();
+    for known in [tag.to_owned(), format!("W/{tag}")] {
+        let headers = [("if-none-match", known.as_str())];
+        let page = send(router(), Method::GET, "/admin/app.js", &headers, None).await;
+        assert_eq!(page.status, 304);
+    }
+
+    let body = || Some(json!({"name": "phone"}));
+    let path = "/admin/v1/invites";
+    let answer = send(router(), Method::POST, path, &[], body()).await;
+    answer.failed(403);
+    let ours = [("x-meshy", "1")];
+    let answer = send(router(), Method::POST, path, &ours, body()).await;
+    assert_eq!(answer.status, 201);
+    let info = send(router(), Method::GET, "/admin/v1/hub", &[], None).await;
+    let info: HubInfo = info.json();
+    assert_eq!(
+        (info.now, info.started_at, info.url.as_str()),
+        (1000, 500, URL)
+    );
+    // Devices are served by another router
+    test.device(Method::GET, "/admin/", None).await.failed(404);
+}
+
+/// The web page is written against these types. Run with `UPDATE_TYPES=1` to write them.
+#[test]
+fn the_web_page_knows_the_current_types() {
+    use meshy_core::settings::{Direct, Provider};
+    use ts_rs::{Config, TS};
+    let config = Config::default();
+    let types = [
+        Direct::decl(&config),
+        Provider::decl(&config),
+        Settings::decl(&config),
+        HubInfo::decl(&config),
+        SettingsUse::decl(&config),
+        MemberInfo::decl(&config),
+        NewInvite::decl(&config),
+        OpenInvite::decl(&config),
+        qr::Drawing::decl(&config),
+        CreatedInvite::decl(&config),
+        Draft::decl(&config),
+        Checked::decl(&config),
+    ];
+    let mut text = "// Generated from the Rust types by ./dev types\n".to_owned();
+    for declaration in types {
+        text += &format!("\nexport {declaration}\n");
+    }
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/src/types.ts");
+    if std::env::var_os("UPDATE_TYPES").is_some() {
+        std::fs::write(&file, &text).unwrap();
+    }
+    let current = std::fs::read_to_string(&file).unwrap_or_default();
+    assert!(current == text, "outdated, run ./dev types");
 }

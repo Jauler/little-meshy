@@ -10,6 +10,7 @@ pub mod engine;
 pub mod hub;
 pub mod keys;
 pub mod os;
+pub mod settings;
 pub mod status;
 pub mod transport;
 

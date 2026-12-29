@@ -9,6 +9,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use meshy_core::config::{is_name, Network, Node, Relay, MESH_NET, NAME_RULE};
 use meshy_core::hub::InviteSecret;
 use meshy_core::keys::PublicKey;
+use meshy_core::settings::{Overrides, Settings};
 use serde::{Deserialize, Serialize};
 use tracing::{debug, info};
 
@@ -27,6 +28,9 @@ pub struct Member {
     pub ip: Ipv4Addr,
     pub key: PublicKey,
     pub joined_at: Time,
+    /// Where it differs from the settings for all
+    #[serde(default)]
+    pub overrides: Overrides,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,10 +45,12 @@ struct StoredInvite {
 
 /// An invite that can still be used
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct OpenInvite {
     pub id: String,
     pub name: String,
     pub ip: Ipv4Addr,
+    #[cfg_attr(test, ts(type = "number"))]
     pub expires_at: Time,
 }
 
@@ -70,6 +76,9 @@ struct State {
     /// Addresses are never given out twice. Until all devices know that a member is gone,
     /// they would send its traffic to the new one.
     next_ip: Ipv4Addr,
+    /// For all members, except for what they do differently
+    #[serde(default)]
+    settings: Settings,
     members: Vec<Member>,
     invites: Vec<StoredInvite>,
 }
@@ -91,6 +100,8 @@ pub enum Refused {
     AlreadyMember,
     #[error("there is no such member or invite")]
     NotFound,
+    #[error("these settings don't work: {0}")]
+    BadSettings(String),
     #[error("can't save the change: {0}")]
     Storage(#[from] io::Error),
 }
@@ -111,6 +122,7 @@ impl Store {
                 info!(path = %path.display(), "starting without members");
                 State {
                     next_ip: FIRST_IP,
+                    settings: Settings::default(),
                     members: vec![],
                     invites: vec![],
                 }
@@ -196,6 +208,7 @@ impl Store {
                 ip: invite.ip,
                 key,
                 joined_at: now,
+                overrides: Overrides::new(),
             };
             state.members.push(member.clone());
             Ok(member)
@@ -220,8 +233,47 @@ impl Store {
         })
     }
 
+    pub fn settings(&self) -> &Settings {
+        &self.state.settings
+    }
+
+    pub fn set_settings(&mut self, settings: Settings) -> Result<(), Refused> {
+        self.change(|state| {
+            check(&settings, "all devices")?;
+            // Each may be fine alone but not together
+            for member in &state.members {
+                check(&combine(&settings, &member.overrides)?, &member.name)?;
+            }
+            state.settings = settings;
+            Ok(())
+        })
+    }
+
+    pub fn set_overrides(
+        &mut self,
+        key: &PublicKey,
+        overrides: Overrides,
+    ) -> Result<Member, Refused> {
+        self.change(|state| {
+            let member = state.members.iter_mut().find(|m| m.key == *key);
+            let member = member.ok_or(Refused::NotFound)?;
+            check(&combine(&state.settings, &overrides)?, &member.name)?;
+            member.overrides = overrides;
+            Ok(member.clone())
+        })
+    }
+
+    pub fn member(&self, key: &PublicKey) -> Option<&Member> {
+        self.state.members.iter().find(|m| m.key == *key)
+    }
+
+    /// The settings a member should use
+    pub fn settings_of(&self, member: &Member) -> Result<Settings, Refused> {
+        combine(&self.state.settings, &member.overrides)
+    }
+
     pub fn is_member(&self, key: &PublicKey) -> bool {
-        self.state.members.iter().any(|m| m.key == *key)
+        self.member(key).is_some()
     }
 
     pub fn seen(&mut self, key: PublicKey, now: Time) {
@@ -248,6 +300,18 @@ impl Store {
             nodes: nodes.collect(),
             relays: vec![relay.clone()],
         }
+    }
+}
+
+fn combine(settings: &Settings, overrides: &Overrides) -> Result<Settings, Refused> {
+    let bad = |e: serde_json::Error| Refused::BadSettings(e.to_string());
+    settings.with(overrides).map_err(bad)
+}
+
+fn check(settings: &Settings, whose: &str) -> Result<(), Refused> {
+    match settings.problems().first_key_value() {
+        None => Ok(()),
+        Some((name, text)) => Err(Refused::BadSettings(format!("{name} of {whose}: {text}"))),
     }
 }
 
@@ -408,6 +472,58 @@ mod tests {
         let secret = String::from(invite(&mut store(&folder), "phone", 0));
         let text = std::fs::read_to_string(folder.0.join("state.json")).unwrap();
         assert!(!text.contains(&secret));
+    }
+
+    fn overrides(value: serde_json::Value) -> Overrides {
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn settings_are_checked_and_saved() {
+        let folder = Folder::new();
+        let mut first = store(&folder);
+        let secret = invite(&mut first, "phone", 0);
+        let phone = first.join(&secret, [1; 32].into(), 0).unwrap();
+        let different = overrides(serde_json::json!({"upgrade_bytes_per_sec": 200}));
+        first.set_overrides(&phone.key, different).unwrap();
+        for bad in [
+            serde_json::json!({"poll_minutes": 0}),
+            serde_json::json!({"colour": 1}),
+        ] {
+            let error = first.set_overrides(&phone.key, overrides(bad));
+            assert!(matches!(error, Err(Refused::BadSettings(_))));
+        }
+        let error = first.set_overrides(&[9; 32].into(), Overrides::new());
+        assert!(matches!(error, Err(Refused::NotFound)));
+
+        // Fine alone, but not with what the phone does differently
+        let settings = |idle_bytes_per_sec| Settings {
+            idle_bytes_per_sec,
+            ..Default::default()
+        };
+        let error = first.set_settings(settings(300)).unwrap_err().to_string();
+        assert!(error.contains("idle_bytes_per_sec of phone"), "{error}");
+        first.set_settings(settings(150)).unwrap();
+
+        let again = store(&folder);
+        let phone = again.member(&phone.key).unwrap();
+        let used = again.settings_of(phone).unwrap();
+        assert_eq!(
+            (used.idle_bytes_per_sec, used.upgrade_bytes_per_sec),
+            (150, 200)
+        );
+    }
+
+    #[test]
+    fn files_from_before_there_were_settings_still_work() {
+        let folder = Folder::new();
+        let old = r#"{"next_ip": "100.64.1.2", "invites": [], "members": [{"name": "phone",
+            "ip": "100.64.1.1", "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+            "joined_at": 5}]}"#;
+        std::fs::write(folder.0.join("state.json"), old).unwrap();
+        let store = store(&folder);
+        assert_eq!(store.settings(), &Settings::default());
+        assert!(store.is_member(&[1; 32].into()));
     }
 
     #[test]

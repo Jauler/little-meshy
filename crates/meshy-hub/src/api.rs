@@ -2,8 +2,10 @@
 //!
 //! - [`devices`]: for members and devices that join, public through nginx.
 //!   See [`meshy_core::hub`] for what is said. Relay connections start here too.
-//! - [`admin`]: for `meshy-hub invite`, `list` and `remove`, on a local socket.
+//! - [`admin`]: for `meshy-hub invite`, `list` and `remove`, on a local socket. The web
+//!   page uses the same through [`web`](crate::web).
 
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -15,18 +17,20 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use hyper::upgrade::OnUpgrade;
 use hyper_util::rt::TokioIo;
 use meshy_core::config::{self, Node};
-use meshy_core::hub::{authenticate, Invite, InviteSecret, Join, Problem};
+use meshy_core::hub::{authenticate, Current, Invite, InviteSecret, Join, Problem, Report};
 use meshy_core::keys::{PublicKey, SecretKey};
+use meshy_core::settings::{Overrides, Settings};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tracing::{debug, error, info};
 
+use crate::qr;
 use crate::relay::{End, Relay};
 use crate::store::{OpenInvite, Refused, Store, Time};
 
@@ -42,7 +46,10 @@ pub struct Hub {
     /// In seconds
     pub invite_lifetime: Time,
     pub store: Mutex<Store>,
+    /// What members said last. Not saved, as they say it again.
+    pub reports: Mutex<HashMap<PublicKey, Report>>,
     pub now: fn() -> Time,
+    pub started_at: Time,
 }
 
 type Shared = State<Arc<Hub>>;
@@ -52,44 +59,117 @@ impl Hub {
         // Changes replace the state as a whole, so it's fine whatever happened
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    fn reports(&self) -> MutexGuard<'_, HashMap<PublicKey, Report>> {
+        self.reports.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Everything that has to happen besides taking it off the list
+    fn forget(&self, key: &PublicKey) {
+        self.relay.disconnect(key);
+        self.reports().remove(key);
+    }
 }
 
 // What the admin interface answers
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct HubInfo {
+    pub version: String,
+    pub url: String,
+    /// Times are only compared with this one, so that other clocks may be wrong
+    #[cfg_attr(test, ts(type = "number"))]
+    pub now: Time,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub started_at: Time,
+}
+
+/// Whether a member uses the settings it should
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "lowercase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum SettingsUse {
+    /// It hasn't said since the hub started
+    Unknown,
+    Waiting,
+    Applied,
+    Refused {
+        problem: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct MemberInfo {
     pub name: String,
     pub ip: std::net::Ipv4Addr,
+    #[cfg_attr(test, ts(type = "string"))]
     pub key: PublicKey,
+    #[cfg_attr(test, ts(type = "number"))]
     pub joined_at: Time,
     /// `None` if it didn't ask for anything since the hub started
+    #[cfg_attr(test, ts(type = "number | null"))]
     pub last_seen: Option<Time>,
     /// Connected to the relay at this moment
     pub on_relay: bool,
+    #[cfg_attr(test, ts(type = "Partial<Settings>"))]
+    pub overrides: Overrides,
+    pub applied: SettingsUse,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct NewInvite {
     pub name: String,
+    /// How long it can be used, at most a week. Without it, as set for the hub.
+    pub hours: Option<u32>,
+}
+
+/// Settings that someone is editing
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Draft {
+    /// Whose they are, or nothing for the ones for all
+    #[cfg_attr(test, ts(type = "string | null"))]
+    pub member: Option<PublicKey>,
+    #[cfg_attr(test, ts(type = "Partial<Settings>"))]
+    pub values: Overrides,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Checked {
+    /// What has to be corrected, by the name of the value
+    #[cfg_attr(test, ts(type = "Partial<Record<keyof Settings, string>>"))]
+    pub problems: BTreeMap<String, String>,
+    /// What libtelio would get
+    #[cfg_attr(test, ts(type = "unknown"))]
+    pub features: serde_json::Value,
+    /// Whether devices have to start a new tunnel for it
+    pub new_tunnel: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct CreatedInvite {
     #[serde(flatten)]
     pub invite: OpenInvite,
     /// The text form of [`Invite`]. Only shown here, as the hub doesn't keep it.
     pub token: String,
+    pub qr: qr::Drawing,
 }
 
 /// An error, which is sent as a [`Problem`]
-struct Failure {
+pub struct Failure {
     status: StatusCode,
     detail: String,
 }
 
 impl Failure {
-    fn new(status: StatusCode, detail: impl ToString) -> Self {
+    pub fn new(status: StatusCode, detail: impl ToString) -> Self {
         let detail = detail.to_string();
         Self { status, detail }
     }
@@ -103,7 +183,7 @@ impl Failure {
 impl From<Refused> for Failure {
     fn from(refused: Refused) -> Self {
         let status = match &refused {
-            Refused::BadName => StatusCode::BAD_REQUEST,
+            Refused::BadName | Refused::BadSettings(_) => StatusCode::BAD_REQUEST,
             Refused::UnknownInvite => StatusCode::FORBIDDEN,
             Refused::NotFound => StatusCode::NOT_FOUND,
             Refused::NameTaken(_) | Refused::NoAddress | Refused::AlreadyMember => {
@@ -173,7 +253,7 @@ fn read_key(text: &str) -> Result<PublicKey, Failure> {
 }
 
 /// Everything both have in common
-fn finish(router: Router<Arc<Hub>>, interface: &'static str, hub: Arc<Hub>) -> Router {
+pub fn finish(router: Router<Arc<Hub>>, interface: &'static str, hub: Arc<Hub>) -> Router {
     async fn missing() -> Failure {
         Failure::new(StatusCode::NOT_FOUND, "there is nothing here")
     }
@@ -200,6 +280,7 @@ pub fn devices(hub: Arc<Hub>) -> Router {
     let router = Router::new()
         .route("/v1/members", post(join))
         .route("/v1/members/{key}", delete(leave))
+        .route("/v1/members/{key}/report", put(report))
         .route("/v1/network", get(network))
         // libtelio always uses this path
         .route("/derp", get(connect_relay));
@@ -227,17 +308,42 @@ async fn join(
     Ok((StatusCode::CREATED, [(LOCATION, location)], Json(node)))
 }
 
+fn only_itself(caller: &PublicKey, key: &str) -> Result<(), Failure> {
+    if read_key(key)? == *caller {
+        return Ok(());
+    }
+    let detail = "a member can only do this for itself";
+    Err(Failure::new(StatusCode::FORBIDDEN, detail))
+}
+
+async fn report(
+    State(hub): Shared,
+    Caller(caller): Caller,
+    Path(key): Path<String>,
+    body: Result<Json<Report>, JsonRejection>,
+) -> Result<StatusCode, Failure> {
+    only_itself(&caller, &key)?;
+    let report = read(body)?;
+    debug!(key = %caller, ?report, "a member reported");
+    let before = hub.reports().insert(caller, report.clone());
+    if let Some(problem) = report
+        .problem
+        .as_ref()
+        .filter(|_| before.as_ref() != Some(&report))
+    {
+        info!(key = %caller, problem, "a member can't use its settings");
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn leave(
     State(hub): Shared,
     Caller(caller): Caller,
     Path(key): Path<String>,
 ) -> Result<StatusCode, Failure> {
-    if read_key(&key)? != caller {
-        let detail = "a member can only remove itself";
-        return Err(Failure::new(StatusCode::FORBIDDEN, detail));
-    }
+    only_itself(&caller, &key)?;
     let member = hub.store().remove(&caller)?;
-    hub.relay.disconnect(&caller);
+    hub.forget(&caller);
     info!(name = member.name, key = %member.key, "left");
     Ok(StatusCode::NO_CONTENT)
 }
@@ -247,12 +353,18 @@ async fn network(
     Caller(caller): Caller,
     headers: HeaderMap,
 ) -> Result<Response, Failure> {
-    let network = hub.store().network(&hub.relay_address);
-    // It was a member a moment ago
-    let mesh = network.mesh_for(&caller);
-    let mesh = mesh.map_err(|_| Failure::unauthorized())?;
+    let current = {
+        let store = hub.store();
+        // It was a member a moment ago
+        let member = store.member(&caller).ok_or_else(Failure::unauthorized)?;
+        let mesh = store.network(&hub.relay_address).mesh_for(&caller);
+        Current {
+            mesh: mesh.map_err(|_| Failure::unauthorized())?,
+            settings: store.settings_of(member)?,
+        }
+    };
     let internal = |e| Failure::new(StatusCode::INTERNAL_SERVER_ERROR, e);
-    let body = serde_json::to_vec(&mesh).map_err(internal)?;
+    let body = serde_json::to_vec(&current).map_err(internal)?;
 
     // Made from the content, so it also changes with the relays, and not after a restart
     let digest = Sha256::digest(&body);
@@ -277,30 +389,121 @@ async fn network(
 }
 
 pub fn admin(hub: Arc<Hub>) -> Router {
-    let router = Router::new()
-        .route("/v1/members", get(list_members))
-        .route("/v1/members/{key}", delete(remove_member))
-        .route("/v1/invites", get(list_invites).post(create_invite))
-        .route("/v1/invites/{id}", delete(cancel_invite));
-    finish(router, "admin", hub)
+    finish(admin_routes(""), "admin", hub)
 }
 
-async fn list_members(State(hub): Shared) -> Json<Vec<MemberInfo>> {
+pub fn admin_routes(prefix: &str) -> Router<Arc<Hub>> {
+    let at = |path: &str| format!("{prefix}/v1/{path}");
+    let settings = get(get_settings).put(set_settings);
+    Router::new()
+        .route(&at("hub"), get(hub_info))
+        .route(&at("members"), get(list_members))
+        .route(&at("members/{key}"), delete(remove_member))
+        .route(&at("members/{key}/settings"), put(set_overrides))
+        .route(&at("settings"), settings)
+        .route(&at("settings/check"), post(check_settings))
+        .route(&at("invites"), get(list_invites).post(create_invite))
+        .route(&at("invites/{id}"), delete(cancel_invite))
+}
+
+async fn hub_info(State(hub): Shared) -> Json<HubInfo> {
+    Json(HubInfo {
+        version: env!("CARGO_PKG_VERSION").into(),
+        url: hub.url.clone(),
+        now: (hub.now)(),
+        started_at: hub.started_at,
+    })
+}
+
+fn applied(report: Option<&Report>, wanted: &Settings) -> SettingsUse {
+    match report {
+        None => SettingsUse::Unknown,
+        Some(report) if report.settings != wanted.id() => SettingsUse::Waiting,
+        Some(Report { problem: None, .. }) => SettingsUse::Applied,
+        Some(Report {
+            problem: Some(problem),
+            ..
+        }) => SettingsUse::Refused {
+            problem: problem.clone(),
+        },
+    }
+}
+
+async fn get_settings(State(hub): Shared) -> Json<Settings> {
+    Json(hub.store().settings().clone())
+}
+
+async fn set_settings(
+    State(hub): Shared,
+    body: Result<Json<Settings>, JsonRejection>,
+) -> Result<StatusCode, Failure> {
+    let settings = read(body)?;
+    hub.store().set_settings(settings.clone())?;
+    info!(id = settings.id(), "new settings for all devices");
+    debug!(?settings);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn set_overrides(
+    State(hub): Shared,
+    Path(key): Path<String>,
+    body: Result<Json<Overrides>, JsonRejection>,
+) -> Result<StatusCode, Failure> {
+    let member = hub.store().set_overrides(&read_key(&key)?, read(body)?)?;
+    let differs: Vec<_> = member.overrides.keys().collect();
+    info!(name = member.name, ?differs, "new settings for one device");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Doesn't change anything. The web page asks this while someone is editing, so that it
+/// doesn't need rules of its own.
+async fn check_settings(
+    State(hub): Shared,
+    body: Result<Json<Draft>, JsonRejection>,
+) -> Result<Json<Checked>, Failure> {
+    let draft = read(body)?;
     let store = hub.store();
-    let members = store.members().map(|(member, last_seen)| MemberInfo {
-        name: member.name.clone(),
-        ip: member.ip,
-        key: member.key,
-        joined_at: member.joined_at,
-        last_seen,
-        on_relay: hub.relay.is_connected(&member.key),
+    let (base, before) = match &draft.member {
+        None => (Settings::default(), store.settings().clone()),
+        Some(key) => {
+            let member = store.member(key).ok_or(Refused::NotFound)?;
+            (store.settings().clone(), store.settings_of(member)?)
+        }
+    };
+    let bad = |e: serde_json::Error| Failure::new(StatusCode::BAD_REQUEST, e);
+    let settings = base.with(&draft.values).map_err(bad)?;
+    let problems = settings.problems().into_iter();
+    let features = settings.features();
+    Ok(Json(Checked {
+        problems: problems.map(|(name, p)| (name.into(), p)).collect(),
+        new_tunnel: features != before.features(),
+        features,
+    }))
+}
+
+async fn list_members(State(hub): Shared) -> Result<Json<Vec<MemberInfo>>, Failure> {
+    let store = hub.store();
+    let reports = hub.reports();
+    let members = store.members().map(|(member, last_seen)| {
+        let wanted = store.settings_of(member)?;
+        Ok(MemberInfo {
+            name: member.name.clone(),
+            ip: member.ip,
+            key: member.key,
+            joined_at: member.joined_at,
+            last_seen,
+            on_relay: hub.relay.is_connected(&member.key),
+            overrides: member.overrides.clone(),
+            applied: applied(reports.get(&member.key), &wanted),
+        })
     });
-    Json(members.collect())
+    let members: Result<_, Failure> = members.collect();
+    Ok(Json(members?))
 }
 
 async fn remove_member(State(hub): Shared, Path(key): Path<String>) -> Result<StatusCode, Failure> {
     let member = hub.store().remove(&read_key(&key)?)?;
-    hub.relay.disconnect(&member.key);
+    hub.forget(&member.key);
     info!(name = member.name, key = %member.key, "removed");
     Ok(StatusCode::NO_CONTENT)
 }
@@ -313,11 +516,20 @@ async fn create_invite(
     State(hub): Shared,
     body: Result<Json<NewInvite>, JsonRejection>,
 ) -> Result<impl IntoResponse, Failure> {
-    let NewInvite { name } = read(body)?;
+    let NewInvite { name, hours } = read(body)?;
+    let lifetime = match hours {
+        None => hub.invite_lifetime,
+        Some(hours @ 1..=168) => Time::from(hours) * 3600,
+        Some(_) => {
+            let detail = "an invite can be used for 1 to 168 hours";
+            return Err(Failure::new(StatusCode::BAD_REQUEST, detail));
+        }
+    };
     let internal = |e| Failure::new(StatusCode::INTERNAL_SERVER_ERROR, e);
+    let internal_qr = |e| Failure::new(StatusCode::INTERNAL_SERVER_ERROR, e);
     let secret = InviteSecret::generate().map_err(internal)?;
     let now = (hub.now)();
-    let expires_at = now + hub.invite_lifetime;
+    let expires_at = now + lifetime;
     let invite = hub.store().invite(&name, &secret, now, expires_at)?;
     info!(name, ip = %invite.ip, id = invite.id, "invited");
     let token = Invite {
@@ -327,7 +539,11 @@ async fn create_invite(
     }
     .to_string();
     let location = format!("/v1/invites/{}", invite.id);
-    let created = Json(CreatedInvite { invite, token });
+    let created = Json(CreatedInvite {
+        invite,
+        qr: qr::draw(&token).map_err(internal_qr)?,
+        token,
+    });
     Ok((StatusCode::CREATED, [(LOCATION, location)], created))
 }
 

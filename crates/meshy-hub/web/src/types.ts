@@ -1,0 +1,85 @@
+// Generated from the Rust types by ./dev types
+
+export type Direct = "busy" | "always" | "never";
+
+export type Provider = "local" | "stun" | "upnp";
+
+export type Settings = { direct: Direct, 
+/**
+ * How often the relay may wake the device
+ */
+relay_wake_minutes: number, 
+/**
+ * How often the device asks the hub for changes
+ */
+poll_minutes: number, providers: Array<Provider>, endpoint_interval_secs: number, upgrade_bytes_per_sec: number, idle_bytes_per_sec: number, idle_timeout_secs: number, keepalive_direct_secs: number, 
+/**
+ * 0 turns it off
+ */
+keepalive_relayed_secs: number, 
+/**
+ * 0 turns it off
+ */
+keepalive_stun_secs: number, relay_tcp_keepalive_secs: number, wireguard_poll_ms: number, multicast: boolean, 
+/**
+ * Any other features. They win over the ones above.
+ */
+extra: Record<string, unknown>, };
+
+export type HubInfo = { version: string, url: string, 
+/**
+ * Times are only compared with this one, so that other clocks may be wrong
+ */
+now: number, started_at: number, };
+
+export type SettingsUse = { "state": "unknown" } | { "state": "waiting" } | { "state": "applied" } | { "state": "refused", problem: string, };
+
+export type MemberInfo = { name: string, ip: string, key: string, joined_at: number, 
+/**
+ * `None` if it didn't ask for anything since the hub started
+ */
+last_seen: number | null, 
+/**
+ * Connected to the relay at this moment
+ */
+on_relay: boolean, overrides: Partial<Settings>, applied: SettingsUse, };
+
+export type NewInvite = { name: string, 
+/**
+ * How long it can be used, at most a week. Without it, as set for the hub.
+ */
+hours: number | null, };
+
+export type OpenInvite = { id: string, name: string, ip: string, expires_at: number, };
+
+export type Drawing = { 
+/**
+ * Width and height, including the margin
+ */
+size: number, path: string, };
+
+export type CreatedInvite = { 
+/**
+ * The text form of [`Invite`]. Only shown here, as the hub doesn't keep it.
+ */
+token: string, qr: Drawing, id: string, name: string, ip: string, expires_at: number, };
+
+export type Draft = { 
+/**
+ * Whose they are, or nothing for the ones for all
+ */
+member: string | null, values: Partial<Settings>, };
+
+export type Checked = { 
+/**
+ * What has to be corrected, by the name of the value
+ */
+problems: Partial<Record<keyof Settings, string>>, 
+/**
+ * What libtelio would get
+ */
+features: unknown, 
+/**
+ * Whether devices have to start a new tunnel for it
+ */
+new_tunnel: boolean, };

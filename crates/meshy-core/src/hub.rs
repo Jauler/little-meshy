@@ -3,7 +3,8 @@
 //! | Request | Body | Answer |
 //! |---|---|---|
 //! | `POST /v1/members` | [`Join`] | [`Node`], the new member |
-//! | `GET /v1/network` | | [`Mesh`], as the caller sees it |
+//! | `GET /v1/network` | | [`Current`], as the caller sees it |
+//! | `PUT /v1/members/{key}/report` | [`Report`] | nothing |
 //! | `DELETE /v1/members/{key}` | | nothing |
 //!
 //! Anything that goes wrong is answered with a [`Problem`]. All requests except joining
@@ -18,9 +19,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
+use crate::config::Mesh;
 #[cfg(doc)]
-use crate::config::{Mesh, Node};
+use crate::config::Node;
 use crate::keys::{PublicKey, SecretKey};
+use crate::settings::Settings;
 
 /// Bytes that must not get into logs. They are written as base64 that fits in URLs, and
 /// comparing them takes the same time wherever they differ.
@@ -225,6 +228,22 @@ pub fn authenticate(header: &str, hub: &SecretKey) -> Option<PublicKey> {
     let key = PublicKey::from_url(key).ok()?;
     let sent = Proof::try_from(sent.to_owned()).ok()?;
     (token(hub, &key)? == sent).then_some(key)
+}
+
+/// What a member should be doing
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Current {
+    pub mesh: Mesh,
+    pub settings: Settings,
+}
+
+/// What a member is doing
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Report {
+    /// The [`Settings::id`] of the newest settings it has tried
+    pub settings: String,
+    /// Why it couldn't use them. It keeps running with the ones before.
+    pub problem: Option<String>,
 }
 
 /// Why a request failed, as described in RFC 9457

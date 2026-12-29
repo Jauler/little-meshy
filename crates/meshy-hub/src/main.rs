@@ -4,10 +4,12 @@
 mod api;
 mod client;
 mod files;
+mod qr;
 mod relay;
 mod store;
+mod web;
 
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, IsTerminal};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -62,6 +64,9 @@ enum Command {
     Invite {
         /// What to call the device
         name: String,
+        /// How long the invite can be used, at most 168
+        #[arg(long)]
+        hours: Option<u32>,
     },
     /// Show members and open invites
     List {
@@ -79,7 +84,7 @@ async fn main() -> ExitCode {
     let socket = &args.socket;
     let result = match args.command {
         Command::Run { config, state, log } => run(socket, &config, &state, log).await,
-        Command::Invite { name } => invite(socket, name).await,
+        Command::Invite { name, hours } => invite(socket, name, hours).await,
         Command::List { json } => list(socket, json).await,
         Command::Remove { name } => remove(socket, &name).await,
     };
@@ -129,11 +134,19 @@ async fn run(socket: &Path, config: &Path, state: &Path, log: Option<String>) ->
             debug!(%error, "can't turn off delays");
         }
     });
+    let web = match settings.web_listen {
+        Some(address) => {
+            let listener = TcpListener::bind(address).await;
+            Some(listener.map_err(|e| format!("can't listen on {address}: {e}"))?)
+        }
+        None => None,
+    };
     info!(
         url = settings.url,
         key = %key.public(),
         members = store.members().count(),
         listen = %settings.listen,
+        web = ?settings.web_listen,
         "the hub is running"
     );
     let hub = Arc::new(Hub {
@@ -143,14 +156,23 @@ async fn run(socket: &Path, config: &Path, state: &Path, log: Option<String>) ->
         url: settings.url,
         invite_lifetime: Time::from(settings.invite_hours) * 3600,
         store: Mutex::new(store),
+        reports: Mutex::default(),
         now,
+        started_at: now(),
     });
+    let web = async {
+        match web {
+            Some(listener) => axum::serve(listener, web::web(hub.clone())).await,
+            None => std::future::pending().await,
+        }
+    };
 
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let result = tokio::select! {
         r = async { axum::serve(devices, api::devices(hub.clone())).await } => r,
         r = async { axum::serve(admin, api::admin(hub.clone())).await } => r,
+        r = web => r,
         _ = terminate.recv() => Ok(()),
         _ = interrupt.recv() => Ok(()),
     };
@@ -190,10 +212,10 @@ async fn delete(socket: &Path, path: &str) -> Result<(), Cause> {
     Ok(())
 }
 
-async fn invite(socket: &Path, name: String) -> Result<(), Cause> {
-    let body = NewInvite { name };
+async fn invite(socket: &Path, name: String, hours: Option<u32>) -> Result<(), Cause> {
+    let body = NewInvite { name, hours };
     let body = client::request(socket, Method::POST, "/v1/invites", Some(&body)).await?;
-    let CreatedInvite { invite, token } = serde_json::from_slice(&body)?;
+    let CreatedInvite { invite, token, .. } = serde_json::from_slice(&body)?;
     // Separate from the token, so that it can be piped to somewhere
     eprintln!(
         "{} gets the address {}. This token works once, for the next {}:",
@@ -202,6 +224,12 @@ async fn invite(socket: &Path, name: String) -> Result<(), Cause> {
         duration(invite.expires_at.saturating_sub(now()))
     );
     println!("{token}");
+    if io::stderr().is_terminal() {
+        eprintln!(
+            "\nOr scan it with the phone:\n{}",
+            qr::for_terminal(&token)?
+        );
+    }
     Ok(())
 }
 
@@ -287,6 +315,8 @@ mod tests {
             joined_at: 0,
             last_seen,
             on_relay: n == 3,
+            overrides: Default::default(),
+            applied: api::SettingsUse::Unknown,
         };
         let invite = OpenInvite {
             id: "x".into(),
@@ -357,12 +387,14 @@ mod tests {
             relay: Relay::default(),
             invite_lifetime: 3600,
             store: Mutex::new(Store::open(&folder.0.join("state.json")).unwrap()),
+            reports: Mutex::default(),
             now,
+            started_at: 0,
         });
         let listener = listen(&path).unwrap();
         tokio::spawn(async { axum::serve(listener, api::admin(hub)).await });
-        invite(&path, "phone".into()).await.unwrap();
-        let error = invite(&path, "phone".into()).await.unwrap_err();
+        invite(&path, "phone".into(), None).await.unwrap();
+        let error = invite(&path, "phone".into(), Some(1)).await.unwrap_err();
         assert!(error.to_string().contains("already taken"), "{error}");
         remove(&path, "phone").await.unwrap();
         let error = remove(&path, "phone").await.unwrap_err();

@@ -10,7 +10,9 @@ usage() {
 ./dev cov            unit tests of meshy-core; fails when coverage is incomplete
 ./dev e2e [args]     several nodes in containers, e.g. ./dev e2e -k relay --keep;
                      --android adds a phone, build the app first
-./dev lint           formatting and clippy
+./dev lint           formatting, clippy, and the types of the web page
+./dev web            the hub's web page, which the next build of the hub includes
+./dev types          the types the web page gets from the Rust code
 ./dev deb            the Debian package, in dist/
 ./dev android        native libraries, Kotlin bindings and the debug APK
 ./dev android release
@@ -33,6 +35,16 @@ in_container() {
 
 fmt() { in_container linux cargo fmt --all -- --check; }
 clippy() { in_container linux cargo clippy --locked --workspace --all-targets -- --deny warnings; }
+# Scripts of packages aren't run, none of ours needs them
+web() {
+    in_container web sh -euc '
+        cd crates/meshy-hub/web
+        [ node_modules/.package-lock.json -nt package-lock.json ] || npm ci --ignore-scripts --no-audit --no-fund
+        npm run --silent build'
+}
+types() {
+    DOCKER_ARGS="-e UPDATE_TYPES=1" tests -p meshy-hub the_web_page_knows_the_current_types
+}
 cov() {
     # Lines no test reaches are listed, so the failure says what is missing
     in_container linux cargo llvm-cov --locked -p meshy-core --lib --show-missing-lines --fail-uncovered-lines 0
@@ -52,8 +64,10 @@ case $cmd in
     test) tests "$@" ;;
     cov) cov ;;
     e2e) python3 -m pytest -q -p no:cacheprovider tests/e2e "$@" ;;
-    lint) fmt; clippy ;;
-    check) fmt; clippy; tests --workspace; cov ;;
+    lint) web; fmt; clippy ;;
+    web) web ;;
+    types) types ;;
+    check) web; fmt; clippy; tests --workspace; cov ;;
     deb) in_container linux packaging/deb.sh ;;
     android) in_container android android/build.sh "$@" ;;
     run) in_container linux "$@" ;;

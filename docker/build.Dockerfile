@@ -1,5 +1,8 @@
 # Build environment. "linux" builds and tests the Rust code, "android" adds what the
-# app needs. Use it through ./dev, which picks the stage.
+# app needs, "web" builds the hub's web page. Use it through ./dev, which picks the stage.
+
+FROM node:24-bookworm-slim AS web
+ENV HOME=/cache/home npm_config_update_notifier=false
 
 # bookworm, so the binaries also run on hosts with an older glibc
 FROM rust:1.98.1-bookworm AS linux

@@ -32,6 +32,9 @@ pub struct Settings {
     /// The API for devices. nginx passes requests on to it.
     #[serde(default = "listen")]
     pub listen: SocketAddr,
+    /// The web page. Off without it. Whoever reaches it can let devices in, so only nginx
+    /// should, after asking for a password.
+    pub web_listen: Option<SocketAddr>,
     /// How long an invite can be used
     #[serde(default = "invite_hours")]
     pub invite_hours: u32,
