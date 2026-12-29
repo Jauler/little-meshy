@@ -32,7 +32,7 @@ relevant for us, and it would make the fork bigger.
 
 ## Our patches
 
-On the `meshy` branch, oldest first. All could go upstream.
+On the `meshy` branch. All could go upstream.
 
 | Patch | Why |
 |---|---|
@@ -40,6 +40,8 @@ On the `meshy` branch, oldest first. All could go upstream.
 | Allow routing subnets through multiple peers | See [lan-routing.md](lan-routing.md) |
 | Log task start and stop instead of printing it | Printing panics when stdout is closed |
 | Look for endpoints as soon as WireGuard has a port | Direct connections took 25 s longer |
+| Make client TCP keepalive to DERP configurable | Battery, see [battery.md](battery.md). Off unless set |
+| Connect directly only to peers with enough traffic | Battery, same. Off unless set |
 
 Its unit tests for changed crates: `./dev run` with `cargo test -p telio-core -p telio-task
 --lib` inside `libtelio/`.
