@@ -1,4 +1,8 @@
 /target/
+/dist/
+# The release signing key, see doc/ci.md
+/signing/
+*.p12
 *.key
 *.token
 .env

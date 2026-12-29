@@ -1,0 +1,18 @@
+[Unit]
+Description=little-meshy mesh VPN
+Documentation=https://github.com/Jauler/little-meshy
+Wants=network-online.target
+After=network-online.target
+# Nothing to do before the machine is set up, see the README
+ConditionPathExists=/etc/meshy/network.toml
+ConditionPathExists=/var/lib/meshy/key
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/meshyd
+ExecReload=/usr/bin/meshy reload
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

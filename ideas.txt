@@ -1,7 +1,7 @@
 Things to maybe do. One per line, newest at the bottom. Delete when done or dropped.
 
 - Decide on discovery: Nord's API or a public bootstrap node (doc/membership.md)
-- Install meshyd on a real machine: systemd unit and package
+- Install meshyd on a real machine with the Debian package
 - LAN routing in meshy-core and meshyd (doc/lan-routing.md)
 - Overview page of the network, served locally by any node
 - E2E tests with NAT between nodes, and hole punching across real ones

@@ -11,6 +11,7 @@ usage() {
 ./dev e2e [args]     several nodes in containers, e.g. ./dev e2e -k relay --keep;
                      --android adds a phone, build the app first
 ./dev lint           formatting and clippy
+./dev deb            the Debian package, in dist/
 ./dev android        native libraries, Kotlin bindings and the debug APK
 ./dev run <cmd>      any command in the Linux build container
 ./dev run-android    the same in the Android build container
@@ -49,6 +50,7 @@ case $cmd in
     e2e) python3 -m pytest -q -p no:cacheprovider tests/e2e "$@" ;;
     lint) fmt; clippy ;;
     check) fmt; clippy; tests --workspace; cov ;;
+    deb) in_container linux packaging/deb.sh ;;
     android) in_container android android/build.sh "$@" ;;
     run) in_container linux "$@" ;;
     run-android) in_container android "$@" ;;

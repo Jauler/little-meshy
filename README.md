@@ -8,8 +8,9 @@ other, directly or through a relay. LAN access isn't implemented yet.
 
 ## Trying it
 
-On every Linux machine, as root:
+Releases have a Debian package and an Android app. On every Linux machine, as root:
 
+    apt install ./meshyd_*.deb
     meshy init --name laptop --ip 100.64.1.1
 
 This creates its key and prints an entry for the network file. The Android app shows the
@@ -29,7 +30,7 @@ that file to every machine:
 The relay is Tailscale's `derper`. Add `tls = false` if it runs without TLS. Then:
 
     meshy check      # finds mistakes in the file
-    meshyd           # the daemon, in the foreground
+    systemctl enable --now meshyd
     meshy status     # who is connected, and how
     meshy reload     # after changing the file
 
