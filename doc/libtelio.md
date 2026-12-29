@@ -1,0 +1,106 @@
+# libtelio
+
+How libtelio is meant to work internally, and what that means when extending it or
+calling it. Base: v8.1.3 plus our patches.
+
+Sources: the core principle comes from the project owner. The rest was read from the
+code. Nothing here was tested separately unless noted.
+
+## Core principle
+
+libtelio separates what was **asked for** from what **is**, and keeps closing the gap:
+
+1. Any configuration requested from outside (in our case by `meshyd`) is saved in
+   `RequestedState`, in `crates/telio-core/src/device.rs`.
+2. Consolidation compares it with the actual state and fixes the differences.
+3. Consolidation runs again and again, so the actual state also recovers when it
+   changes for other reasons.
+
+```
+meshyd ──set_config(), connect_exit_node()...──> RequestedState
+                                                      │
+        events, 5 s tick ──> consolidate_wg_state() <─┘
+                                  │  compares, fixes differences
+                                  v
+             actual state: WireGuard adapter, proxy, session keeper...
+```
+
+**New modules in libtelio should follow this.** Some existing ones don't fully: for
+example, `set_config` configures the relay and STUN directly, once, and `start_dns`
+starts the resolver itself. Don't copy that, and don't refactor it either: it isn't
+relevant for us, and it would make the fork bigger.
+
+## Where things are
+
+| What | Where |
+|---|---|
+| Public API | `Device` in `device.rs`; exported to other languages in `src/ffi.rs` and `src/libtelio.udl` |
+| Requested state | `RequestedState` in `device.rs` |
+| Running modules | `Entities` in `device.rs` (adapter, DNS, relay, proxy, endpoint providers...) |
+| Event loop | `wait_with_update` of `Runtime` in `device.rs` |
+| Consolidation | `consolidate_wg_state` in `device/wg_controller.rs` |
+
+`Runtime` is a single task that owns both `RequestedState` and `Entities`. API calls
+are sent to it and run one at a time, so changing `RequestedState` needs no locks.
+
+## What triggers consolidation
+
+- An API call that changed the requested state, before it returns.
+- Events from modules: a new endpoint, a WireGuard listen port change, a peer asking
+  to upgrade to a direct connection, a STUN server change, a post-quantum key event.
+- A tick every 5 seconds (`polling_interval`).
+
+## What a consolidation step looks like
+
+`consolidate_wg_fwmark` is the smallest complete example:
+
+```rust
+let actual_fwmark = wireguard_interface.get_interface().await?.fwmark;
+let requested_fwmark = requested_state.device_config.fwmark.unwrap_or(0);
+if actual_fwmark != requested_fwmark {
+    wireguard_interface.set_fwmark(requested_fwmark).await?;
+}
+```
+
+`consolidate_wg_peers` is the same idea for peers: it builds the wanted peer list from
+`RequestedState` and what the modules report, compares it with the adapter's list, and
+adds, updates or removes the difference.
+
+## Adding something to libtelio
+
+First check that it can't live in our own crates. If it has to be in libtelio:
+
+1. Store the request in `RequestedState` as it was given. `meshnet_config` is kept
+   unmodified on purpose.
+2. Derive everything else during consolidation. Don't save derived values back.
+3. Read the actual state from its owner instead of remembering what was last set.
+4. Do nothing when they already match. Steps run at least every 5 seconds.
+5. Compare by meaning, not representation. An adapter may return the same thing
+   sorted or normalized, and then it looks changed on every run.
+6. Don't assume a previous run succeeded, or that it was the previous run that
+   changed something.
+7. In the API call, only store the request and call `consolidate_wg_state`.
+8. Test that a second run with nothing changed does nothing.
+
+`routed_subnets` is an example: it arrives in `meshnet_config`, and
+`build_requested_meshnet_peers_list` turns it into allowed IPs on every run. There is
+no "add route" call and nothing to undo when the config changes. It also shows why
+point 5 matters, see [lan-routing.md](lan-routing.md).
+
+## What this means for meshyd
+
+- **Send the whole wanted state.** `set_config` replaces the previous config; there is
+  no call to add or change one peer. To change anything, build the full config again.
+- **An error doesn't mean nothing changed.** Most calls store the request before
+  consolidating. If consolidation then fails, the call returns an error, but the
+  request stays and is retried on every tick. To go back, send the previous config
+  again. A few checks do come before storing, such as a public key that doesn't match
+  the private key.
+- **Failures on later runs are only logged**, as `WireGuard controller failure: ...
+  Ignoring`. Nothing is reported through the API.
+- **One failing step blocks the ones after it.** Steps run in order and stop at the
+  first error, so a request that can never succeed stops peers from being updated at
+  all. Validate config before sending it. The known cases are in
+  [lan-routing.md](lan-routing.md#known-limits).
+- **Success doesn't mean connected.** It means the request was applied. Connection
+  state arrives later as node events.

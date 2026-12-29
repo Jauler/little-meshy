@@ -154,7 +154,8 @@ skip the route. Not designed yet.
 - **Exit node collisions are fatal.** If the exit node's allowed IPs contain exactly
   a subnet routed through a different peer, `check_allowed_ips_correctness` returns
   `BadAllowedIps`. The new state is stored before that check, so from reading the
-  code, peers won't be updated until the conflict is removed. Validate first.
+  code, peers won't be updated until the conflict is removed. Validate first. See
+  [libtelio.md](libtelio.md#what-this-means-for-meshyd) for why it works this way.
 - libtelio's internal peers use addresses from `100.64.0.1` to `100.64.0.5`. Don't
   route these as `/32`; the collision check doesn't know about them.
 - An invalid entry in `routed_subnets` makes libtelio skip the **whole peer**, with
