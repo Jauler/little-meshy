@@ -19,6 +19,18 @@ defaults:
     shell: bash
 
 jobs:
+  version:
+    # Apart from the others, so that a wrong tag shows within seconds
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Tag matches the version in Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::tag $GITHUB_REF_NAME, but Cargo.toml has version $version"; exit 1; }
+
   check:
     # Not ubuntu-latest: the kernel has to have WireGuard
     runs-on: ubuntu-24.04
@@ -26,11 +38,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { submodules: true }
-      - name: Tag matches the version in Cargo.toml
-        if: github.ref_type == 'tag'
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
-          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::tag $GITHUB_REF_NAME, but version $version"; exit 1; }
       - uses: ./.github/actions/build-cache
         with: { name: check }
       - run: ./dev lint
@@ -103,7 +110,7 @@ jobs:
 
   release:
     if: github.ref_type == 'tag'
-    needs: [check, build, unit-tests, e2e-linux, e2e-android]
+    needs: [version, check, build, unit-tests, e2e-linux, e2e-android]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # Holds the signing key, so that no other job can read it

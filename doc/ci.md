@@ -9,7 +9,8 @@ so a failure can be repeated on a development machine.
 
 | Job | Does |
 |---|---|
-| `check` | Formatting and clippy. On a tag, also that it matches the version |
+| `version` | Only on a tag: fails when it isn't `v` and the version in `Cargo.toml` |
+| `check` | Formatting and clippy |
 | `build` | The Debian package, the debug APK and the unsigned release APK, side by side |
 | `unit-tests` | All crates, including the Linux layer, and coverage of core |
 | `e2e-linux` | Four nodes and a relay |
