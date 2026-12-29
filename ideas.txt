@@ -2,7 +2,7 @@ Things to maybe do. One per line, newest at the bottom. Delete when done or drop
 
 - meshy-core and meshyd, the Linux daemon (doc/architecture.md)
 - Get peers from Nord's API, with a JSON file as the alternative
-- Move the Docker test lab into the repo
+- E2E tests with Docker Compose, replacing the lab scripts: Linux first, then Android (doc/testing.md)
 - Test hole punching across real NATs, using Nord's relays
 - Android app: thin Kotlin app over the Rust core
 - Windows support
