@@ -110,14 +110,27 @@ impl Settings {
     }
 }
 
-/// Replaces the file as a whole, so a crash leaves the old or the new one. Only the owner
-/// can read it.
-pub fn write(path: &Path, content: &[u8]) -> std::io::Result<()> {
+/// The folder of a file, which is created if it's missing
+fn folder_of(path: &Path) -> std::io::Result<&Path> {
     let folder = path.parent().filter(|p| !p.as_os_str().is_empty());
     let folder = folder.unwrap_or(Path::new("."));
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true).mode(0o700).create(folder)?;
+    Ok(folder)
+}
 
+/// Creates an empty file that only the owner can read, unless there is one already
+pub fn create_private(path: &Path) -> std::io::Result<()> {
+    folder_of(path)?;
+    let mut options = fs::OpenOptions::new();
+    let options = options.write(true).create(true).truncate(false);
+    options.mode(0o600).open(path).map(drop)
+}
+
+/// Replaces the file as a whole, so a crash leaves the old or the new one. Only the owner
+/// can read it.
+pub fn write(path: &Path, content: &[u8]) -> std::io::Result<()> {
+    let folder = folder_of(path)?;
     let new = path.with_extension("new");
     // Left over from a crash. It would keep its permissions if it was opened again.
     match fs::remove_file(&new) {

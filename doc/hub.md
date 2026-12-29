@@ -111,8 +111,30 @@ text instead (`build.rs`), so Rust work doesn't need it.
 
 ## Storage
 
-- One JSON file, replaced as a whole with each change. Rejected: a database, for about ten
-  devices and a change every few weeks.
+SQLite, in `hub.db` in the state folder. `db.rs` opens it and has the schema, `store.rs` has
+the rules. The hub's key is a file of its own next to it.
+
+- **Why a database:** metrics, and the services that devices offer, are planned and need more
+  than a list. Until 2026-12-29 it was one JSON file, `state.json`. That isn't read any more,
+  as no hub had members yet.
+- **SQLite is compiled in**, so the server needs no library. Rejected: `sqlx`, because async
+  and a pool gain nothing for one process with rare changes.
+- **There is no copy in memory.** Every request reads the database, so there is one truth.
+- **A storage error is `500`, never `401`**, or devices would say that they were removed.
+  STUN keeps the members it knows and tries again.
+- **Settings are JSON in a text column.** `meshy_core::settings` checks them and fills in what
+  is missing, so a new setting needs no change of the schema. Until someone saves settings,
+  the hub uses the defaults of its version.
+- **To change the schema, add an entry to `SCHEMA`** and never edit a released one. Missing
+  entries are applied at the start, all or none. A hub refuses a database from a newer one.
+- **Tables about a member should refer to `members (id)` with `ON DELETE CASCADE`**, so that
+  removing it removes the rest. This is off during upgrades: replacing a table, as SQLite
+  needs for many changes, would otherwise delete those rows (tested).
+- **`synchronous=EXTRA` with the normal journal**, so an answered change survives a power cut
+  (read in SQLite's documentation, not tested). If metrics write often, consider WAL. It adds
+  two files next to `hub.db`, which matters for backups.
+- **To back up**, stop the hub and copy the folder, or use `sqlite3 hub.db ".backup copy.db"`
+  while it runs. Copying the file of a running hub can catch it in the middle of a change.
 - **Back up the key together with the members.** Devices only trust the key from their
   invite, so the hub refuses to start with members but without its key.
 - `stun-key` needs no backup. Devices learn a new one like any change.
@@ -182,7 +204,8 @@ relaying. By hand, with nginx and `meshyd` in containers:
 - Strangers can't use the relay, and a removed member is off it within a second.
 - **An idle node with the settings from [battery.md](battery.md) got no packet at all in 62 s**
   when it asked for 600 s. One that asked for 20 s got one every 20 s.
-- The hub used 4 to 6 MB of memory.
+- The hub used 4 to 6 MB of memory. SQLite didn't change that (5 MB with 200 invites), but made
+  the release binary 1.3 MB larger, 4.6 MB.
 - The web page in Chromium, by hand with a script: every button, both colour schemes, widths
   of 390 and 1280 pixels, and the QR code with another reader. It has no automatic tests.
 

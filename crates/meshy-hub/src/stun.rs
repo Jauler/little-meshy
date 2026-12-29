@@ -79,11 +79,15 @@ impl Server {
     pub async fn run(mut self, hub: Arc<Hub>) {
         loop {
             // The whole list each time, so it doesn't matter what was missed
-            let members = hub.members();
-            for tunnel in &self.tunnels {
-                if let Err(error) = tunnel.apply_peers(&members) {
-                    warn!(name = tunnel.name, %error, "can't update the peers");
+            match hub.members() {
+                Ok(members) => {
+                    for tunnel in &self.tunnels {
+                        if let Err(error) = tunnel.apply_peers(&members) {
+                            warn!(name = tunnel.name, %error, "can't update the peers");
+                        }
+                    }
                 }
+                Err(error) => warn!(%error, "can't read the members, keeping the peers"),
             }
             let repeat = tokio::time::sleep(REPEAT);
             tokio::pin!(repeat);

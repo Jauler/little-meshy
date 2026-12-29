@@ -68,7 +68,7 @@ type Serving = JoinHandle<Result<End, End>>;
 fn open(relay: &Arc<Relay>, member: bool) -> (DuplexStream, Serving) {
     let (ours, theirs) = duplex(1 << 16);
     let relay = relay.clone();
-    let serving = async move { relay.serve(theirs, MINUTE, |_| member).await };
+    let serving = async move { relay.serve(theirs, MINUTE, |_| Ok(member)).await };
     (ours, tokio::spawn(serving))
 }
 

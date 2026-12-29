@@ -6,6 +6,7 @@
 //!   page uses the same through [`web`](crate::web).
 
 use std::collections::{BTreeMap, HashMap};
+use std::io;
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -60,7 +61,7 @@ type Shared = State<Arc<Hub>>;
 
 impl Hub {
     fn store(&self) -> MutexGuard<'_, Store> {
-        // Changes replace the state as a whole, so it's fine whatever happened
+        // Unfinished changes are rolled back, so it's fine whatever happened
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -75,10 +76,9 @@ impl Hub {
         self.members_changed.notify_one();
     }
 
-    pub fn members(&self) -> HashMap<[u8; 32], Ipv4Addr> {
-        let store = self.store();
-        let members = store.members();
-        members.map(|(m, _)| (*m.key.as_bytes(), m.ip)).collect()
+    pub fn members(&self) -> Result<HashMap<[u8; 32], Ipv4Addr>, Refused> {
+        let members = self.store().members()?.into_iter();
+        Ok(members.map(|(m, _)| (*m.key.as_bytes(), m.ip)).collect())
     }
 }
 
@@ -202,9 +202,9 @@ impl From<Refused> for Failure {
             }
             Refused::InviteOver => StatusCode::GONE,
             Refused::Storage(error) => {
-                error!(%error, "can't save a change");
+                error!(%error, "the database doesn't work");
                 // The rest is nobody's business outside
-                let detail = "the hub can't save the change, see its log";
+                let detail = "the hub has a problem with its database, see its log";
                 return Self::new(StatusCode::INTERNAL_SERVER_ERROR, detail);
             }
         };
@@ -245,7 +245,8 @@ impl FromRequestParts<Arc<Hub>> for Caller {
             return Err(Failure::unauthorized());
         };
         let mut store = hub.store();
-        if !store.is_member(&key) {
+        // If this fails, it must not look like the member was removed
+        if !store.is_member(&key)? {
             debug!(%key, "the token is right, but this isn't a member");
             return Err(Failure::unauthorized());
         }
@@ -368,9 +369,9 @@ async fn network(
     let current = {
         let store = hub.store();
         // It was a member a moment ago
-        let member = store.member(&caller).ok_or_else(Failure::unauthorized)?;
-        let mesh = store.network(&hub.relay_address).mesh_for(&caller);
-        let settings = store.settings_of(member)?;
+        let member = store.member(&caller)?.ok_or_else(Failure::unauthorized)?;
+        let mesh = store.network(&hub.relay_address)?.mesh_for(&caller);
+        let settings = store.settings_of(&member)?;
         Current {
             mesh: mesh.map_err(|_| Failure::unauthorized())?,
             settings_id: settings.id(),
@@ -443,8 +444,8 @@ fn applied(report: Option<&Report>, wanted: &Settings) -> SettingsUse {
     }
 }
 
-async fn get_settings(State(hub): Shared) -> Json<Settings> {
-    Json(hub.store().settings().clone())
+async fn get_settings(State(hub): Shared) -> Result<Json<Settings>, Failure> {
+    Ok(Json(hub.store().settings()?))
 }
 
 async fn set_settings(
@@ -480,10 +481,10 @@ async fn check_settings(
     let draft = read(body)?;
     let store = hub.store();
     let (base, before) = match &draft.member {
-        None => (Settings::default(), store.settings().clone()),
+        None => (Settings::default(), store.settings()?),
         Some(key) => {
-            let member = store.member(key).ok_or(Refused::NotFound)?;
-            (store.settings().clone(), store.settings_of(member)?)
+            let member = store.member(key)?.ok_or(Refused::NotFound)?;
+            (store.settings()?, store.settings_of(&member)?)
         }
     };
     let bad = |e: serde_json::Error| Failure::new(StatusCode::BAD_REQUEST, e);
@@ -500,16 +501,16 @@ async fn check_settings(
 async fn list_members(State(hub): Shared) -> Result<Json<Vec<MemberInfo>>, Failure> {
     let store = hub.store();
     let reports = hub.reports();
-    let members = store.members().map(|(member, last_seen)| {
-        let wanted = store.settings_of(member)?;
+    let members = store.members()?.into_iter().map(|(member, last_seen)| {
+        let wanted = store.settings_of(&member)?;
         Ok(MemberInfo {
-            name: member.name.clone(),
+            name: member.name,
             ip: member.ip,
             key: member.key,
             joined_at: member.joined_at,
             last_seen,
             on_relay: hub.relay.is_connected(&member.key),
-            overrides: member.overrides.clone(),
+            overrides: member.overrides,
             applied: applied(reports.get(&member.key), &wanted),
         })
     });
@@ -524,8 +525,8 @@ async fn remove_member(State(hub): Shared, Path(key): Path<String>) -> Result<St
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn list_invites(State(hub): Shared) -> Json<Vec<OpenInvite>> {
-    Json(hub.store().invites((hub.now)()))
+async fn list_invites(State(hub): Shared) -> Result<Json<Vec<OpenInvite>>, Failure> {
+    Ok(Json(hub.store().invites((hub.now)())?))
 }
 
 async fn create_invite(
@@ -586,11 +587,14 @@ async fn connect_relay(State(hub): Shared, mut request: Request) -> Result<Respo
         };
         let is_member = |key: &PublicKey| {
             let mut store = hub.store();
-            let is_member = store.is_member(key);
+            let is_member = store.is_member(key).map_err(|error| {
+                error!(%key, %error, "can't tell whether this is a member, so it can't use the relay");
+                io::Error::other(error)
+            })?;
             if is_member {
                 store.seen(*key, (hub.now)());
             }
-            is_member
+            Ok(is_member)
         };
         match hub.relay.serve(stream, keepalive, is_member).await {
             Err(End::NotMember(key)) => {

@@ -3,6 +3,7 @@
 
 mod api;
 mod client;
+mod db;
 mod files;
 mod qr;
 mod relay;
@@ -120,12 +121,12 @@ async fn run(socket: &Path, config: &Path, state: &Path, log: Option<String>) ->
 
     // First, because it fails when another hub is running, which might write the files
     let admin = listen(socket).map_err(|e| format!("{}: {e}", socket.display()))?;
-    let store = Store::open(&state.join("state.json"))?;
+    let store = Store::open(&state.join("hub.db"))?;
     let key_file = state.join("key");
     let key = match files::read_key(&key_file)? {
         Some(key) => key,
         // Members only talk to the hub that has the key from their invite
-        None if store.members().next().is_some() => {
+        None if !store.members()?.is_empty() => {
             let file = key_file.display();
             return Err(format!("{file} is missing, but there are members. Restore it.").into());
         }
@@ -170,7 +171,7 @@ async fn run(socket: &Path, config: &Path, state: &Path, log: Option<String>) ->
     info!(
         url = settings.url,
         key = %key.public(),
-        members = store.members().count(),
+        members = store.members()?.len(),
         listen = %settings.listen,
         web = ?settings.web_listen,
         stun = ?settings.stun_ports,
@@ -430,7 +431,7 @@ mod tests {
             },
             relay: Relay::default(),
             invite_lifetime: 3600,
-            store: Mutex::new(Store::open(&folder.0.join("state.json")).unwrap()),
+            store: Mutex::new(Store::open(&folder.0.join("hub.db")).unwrap()),
             reports: Mutex::default(),
             members_changed: Notify::default(),
             now,

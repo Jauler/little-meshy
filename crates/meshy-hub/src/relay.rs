@@ -125,7 +125,7 @@ impl Relay {
         &self,
         stream: S,
         keepalive: Duration,
-        is_member: impl FnOnce(&PublicKey) -> bool,
+        is_member: impl FnOnce(&PublicKey) -> io::Result<bool>,
     ) -> Result<End, End> {
         let (reader, writer) = split(stream);
         let (mut reader, mut writer) = (BufReader::new(reader), BufWriter::new(writer));
@@ -137,7 +137,7 @@ impl Relay {
         let (queue, mut packets) = mpsc::channel(QUEUE);
         let (registration, closed) = self.register(key, queue);
         // Only now. If the member is removed in between, `disconnect` finds the connection.
-        if !is_member(&key) {
+        if !is_member(&key)? {
             return Err(End::NotMember(key));
         }
         let info = seal(&cipher, br#"{"version":2}"#)?;

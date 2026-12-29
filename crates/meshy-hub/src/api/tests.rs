@@ -86,7 +86,7 @@ impl TestHub {
             relay_address,
             relay: Relay::default(),
             invite_lifetime: 3600,
-            store: Mutex::new(Store::open(&folder.0.join("state.json")).unwrap()),
+            store: Mutex::new(Store::open(&folder.0.join("hub.db")).unwrap()),
             reports: Mutex::default(),
             members_changed: Notify::default(),
             now: || 1000,
@@ -338,6 +338,18 @@ async fn storage_problems_stay_inside() {
     std::fs::remove_file(&test.folder.0).unwrap();
     answer.failed(500);
     assert!(answer.json::<Problem>().detail.contains("see its log"));
+}
+
+/// With 401, devices would say that they aren't members any more
+#[tokio::test]
+async fn a_member_is_not_turned_away_because_of_storage_problems() {
+    let test = TestHub::new();
+    let phone = test.member("phone").await;
+    let network = || test.device(Method::GET, "/v1/network", Some(&phone));
+    assert_eq!(network().await.status, 200);
+    let db = rusqlite::Connection::open(test.folder.0.join("hub.db")).unwrap();
+    db.execute("UPDATE members SET ip = 'x'", []).unwrap();
+    network().await.failed(500);
 }
 
 /// Asks for a relay connection through a real socket, as upgrades need that. Not TCP,
@@ -613,11 +625,11 @@ async fn joining_and_leaving_is_announced() {
     let key = test.member("phone").await;
     assert!(announced().await);
     assert_eq!(
-        test.hub.members().get(key.public().as_bytes()),
+        test.hub.members().unwrap().get(key.public().as_bytes()),
         Some(&[100, 64, 1, 1].into())
     );
     let path = format!("/v1/members/{}", key.public().to_url());
     test.admin(Method::DELETE, &path, None).await;
     assert!(announced().await);
-    assert!(test.hub.members().is_empty());
+    assert!(test.hub.members().unwrap().is_empty());
 }

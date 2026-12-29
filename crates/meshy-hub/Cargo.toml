@@ -18,6 +18,8 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 meshy-core.workspace = true
 qrcodegen = "1.8"
 rtnetlink = "0.23"
+# SQLite is compiled in, so the server doesn't need it. fallible_uint is for u64, the type of `Time`.
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "fallible_uint"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"
