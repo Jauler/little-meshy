@@ -1,7 +1,7 @@
 # LAN routing
 
 How a node reaches LANs behind other nodes, what we changed in libtelio for it,
-and what the daemon (`meshyd`, not written yet) must do for it to work.
+and what our own code (not written yet) must do for it to work.
 
 Base: libtelio v8.1.3. Our changes are on the submodule's `meshy` branch.
 
@@ -87,7 +87,10 @@ reports, and rewrites those that differ. NepTUN reports allowed IPs sorted, whil
 ours are in config order. A peer with several subnets was therefore rewritten every
 5 seconds, forever. It still worked, so only the `Peer updated` log line showed it.
 
-## What the daemon must do
+## What our code must do
+
+Core decides which subnets are routed and who may reach them. The OS layer applies it,
+see [architecture.md](architecture.md).
 
 libtelio only configures WireGuard. It does not add routes, enable forwarding, or
 restrict access.
@@ -146,7 +149,7 @@ LAN flag covers all private ranges and can't be limited to a subnet.
 ### Client: already on that LAN
 
 The rule above has a higher priority than the main table, so a laptop at home would
-send traffic for its own LAN through the mesh. The daemon has to notice this and
+send traffic for its own LAN through the mesh. Our code has to notice this and
 skip the route. Not designed yet.
 
 ## Known limits
@@ -155,7 +158,7 @@ skip the route. Not designed yet.
   a subnet routed through a different peer, `check_allowed_ips_correctness` returns
   `BadAllowedIps`. The new state is stored before that check, so from reading the
   code, peers won't be updated until the conflict is removed. Validate first. See
-  [libtelio.md](libtelio.md#what-this-means-for-meshyd) for why it works this way.
+  [libtelio.md](libtelio.md#what-this-means-for-our-code) for why it works this way.
 - libtelio's internal peers use addresses from `100.64.0.1` to `100.64.0.5`. Don't
   route these as `/32`; the collision check doesn't know about them.
 - An invalid entry in `routed_subnets` makes libtelio skip the **whole peer**, with

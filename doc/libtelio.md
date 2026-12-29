@@ -10,14 +10,14 @@ code. Nothing here was tested separately unless noted.
 
 libtelio separates what was **asked for** from what **is**, and keeps closing the gap:
 
-1. Any configuration requested from outside (in our case by `meshyd`) is saved in
+1. Any configuration requested from outside (in our case by `meshy-core`) is saved in
    `RequestedState`, in `crates/telio-core/src/device.rs`.
 2. Consolidation compares it with the actual state and fixes the differences.
 3. Consolidation runs again and again, so the actual state also recovers when it
    changes for other reasons.
 
 ```
-meshyd ──set_config(), connect_exit_node()...──> RequestedState
+meshy-core ─set_config(), connect_exit_node()──> RequestedState
                                                       │
         events, 5 s tick ──> consolidate_wg_state() <─┘
                                   │  compares, fixes differences
@@ -87,11 +87,11 @@ First check that it can't live in our own crates. If it has to be in libtelio:
 no "add route" call and nothing to undo when the config changes. It also shows why
 point 5 matters, see [lan-routing.md](lan-routing.md).
 
-## What this means for meshyd
+## What this means for our code
 
-Decision: `meshyd` follows the same principle for the system state it manages itself.
-It keeps what was requested and repeatedly brings the actual state in line with it. Its
-design is still open.
+Decision: our own layers follow the same principle. Each keeps what was requested and
+repeatedly brings the actual state in line with it. See
+[architecture.md](architecture.md) for the layers.
 
 When calling libtelio:
 

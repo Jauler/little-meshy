@@ -6,7 +6,8 @@ same change if it stops being true.
 
 | Doc | Read it when working on |
 |---|---|
-| [libtelio.md](libtelio.md) | Anything in the libtelio fork, or how `meshyd` calls it |
+| [architecture.md](architecture.md) | **Any code**: the three layers and what belongs in each |
+| [libtelio.md](libtelio.md) | Anything in the libtelio fork, or how `meshy-core` calls it |
 | [lan-routing.md](lan-routing.md) | Access to LANs behind nodes, routes, exit nodes |
 | [logging.md](logging.md) | **Any code**: what to log, so a debug log explains what the code did and why |
 
