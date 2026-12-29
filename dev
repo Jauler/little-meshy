@@ -8,6 +8,7 @@ usage() {
 ./dev check          everything that has to pass before a commit
 ./dev test [args]    unit tests, e.g. ./dev test -p meshy-core
 ./dev cov            unit tests of meshy-core; fails when coverage is incomplete
+./dev e2e [args]     several nodes in containers, e.g. ./dev e2e -k relay --keep
 ./dev lint           formatting and clippy
 ./dev android        native libraries, Kotlin bindings and the debug APK
 ./dev run <cmd>      any command in the Linux build container
@@ -44,6 +45,7 @@ cmd=${1:-help}; [ $# -gt 0 ] && shift
 case $cmd in
     test) tests "$@" ;;
     cov) cov ;;
+    e2e) python3 -m pytest -q -p no:cacheprovider tests/e2e "$@" ;;
     lint) fmt; clippy ;;
     check) fmt; clippy; tests --workspace; cov ;;
     android) in_container android android/build.sh "$@" ;;

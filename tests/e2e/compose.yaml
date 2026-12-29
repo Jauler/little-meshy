@@ -1,0 +1,36 @@
+# Started by conftest.py, which also writes the configuration in $MESHY_ETC
+name: meshy-e2e
+
+x-node: &node
+  build: { context: ., target: node }
+  image: meshy-e2e-node
+  init: true
+  stop_grace_period: 1s
+  cap_add: [NET_ADMIN]
+  devices: [/dev/net/tun]
+  volumes:
+    - build-cache:/cache:ro
+    - ${MESHY_ETC:?set by conftest.py}:/etc/meshy:ro
+  networks: [lan]
+
+services:
+  relay:
+    build: { context: ., target: relay }
+    image: meshy-e2e-relay
+    init: true
+    stop_grace_period: 1s
+    networks: { lan: { ipv4_address: 10.77.0.2 } }
+  # Two of each kind, so that every combination of adapters talks to each other
+  kernel1: *node
+  kernel2: *node
+  neptun1: *node
+  neptun2: *node
+
+networks:
+  # Without a gateway to the outside, so nothing can depend on the internet
+  lan:
+    internal: true
+    ipam: { config: [{ subnet: 10.77.0.0/24 }] }
+
+volumes:
+  build-cache: { external: true, name: meshy-build-cache }
