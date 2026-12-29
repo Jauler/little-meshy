@@ -65,8 +65,8 @@ Set the field on the **client**, on the entry for the router:
 The router's libtelio config needs nothing. The router accepts the packets because
 their source is the client's mesh IP, which is already in the client's allowed IPs.
 
-Nord's API has no such field, so the subnets have to be merged into the peer map
-from our own config.
+Nord's API has no such field, so core has to merge the subnets into the peer map. Nodes
+announce them to each other, see [membership.md](membership.md).
 
 ### Rules
 

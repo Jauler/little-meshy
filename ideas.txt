@@ -1,13 +1,14 @@
 Things to maybe do. One per line, newest at the bottom. Delete when done or dropped.
 
 - meshy-core and meshyd, the Linux daemon (doc/architecture.md)
-- Get peers from Nord's API, with a JSON file as the alternative
+- Get peers from Nord's API, with a JSON file as the alternative (doc/membership.md)
+- Overview page of the network, served locally by any node
 - E2E tests with Docker Compose, replacing the lab scripts: Linux first, then Android (doc/testing.md)
 - Test hole punching across real NATs, using Nord's relays
 - Android app: thin Kotlin app over the Rust core
 - Windows support
 - ESP32 or similar: separate relay-only client
-- Nodes announce their own subnets, instead of configuring them on every client
+- Nodes announce their own subnets, accepted only where allowed (doc/membership.md)
 - File sharing: every device can easily send files to and receive files from the others
 - Clipboard sharing: copy on one device, paste on another with little effort
 - Terminal access to other devices with minimal friction (may depend on the platform)

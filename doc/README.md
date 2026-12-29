@@ -8,6 +8,7 @@ same change if it stops being true.
 |---|---|
 | [architecture.md](architecture.md) | **Any code**: the three layers and what belongs in each |
 | [libtelio.md](libtelio.md) | Anything in the libtelio fork, or how `meshy-core` calls it |
+| [membership.md](membership.md) | How nodes join and learn about each other, Nord's API, permissions |
 | [lan-routing.md](lan-routing.md) | Access to LANs behind nodes, routes, exit nodes |
 | [testing.md](testing.md) | **Any code**: which level to test at, and how to run Linux, Android and Windows |
 | [logging.md](logging.md) | **Any code**: what to log, so a debug log explains what the code did and why |
