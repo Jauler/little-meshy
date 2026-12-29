@@ -10,6 +10,11 @@ Read `doc/README.md` and the docs it lists for the area you are touching. They h
 decisions, reasons and pitfalls that the code doesn't show. If your change makes a
 doc wrong, or involves a decision worth keeping, update `doc/` in the same change.
 
+## Checking changes
+
+`./dev check` has to pass before a commit. Run `./dev e2e` too when nodes might behave
+differently, with `--android` for changes to core or the app. See `doc/testing.md`.
+
 ## libtelio submodule
 
 - Our patches live on its `meshy` branch, based on v8.1.3. Keep them few and small;

@@ -7,3 +7,4 @@ Say where it is and how it was found (seen, or only read in code).
 - libtelio starcast: NAT rewrites the source port of multicast, so real mDNS (Avahi) rejects it; works when the port stays 5353 (seen in lab)
 - libtelio starcast: only the inner source IP is checked, so a peer can forge it, bypass allow_multicast and send UDP to any address, including LANs behind the receiver (seen in lab)
 - libtelio starcast: multicast packets above the tunnel MTU are lost with neptun and arrive corrupted with linux-native (seen in lab)
+- libtelio: without a router that supports UPnP, every direct connection attempt logs a "UPnP failed to ping" warning (seen in E2E)

@@ -131,7 +131,7 @@ fn init(name: &str, ip: &str, files: &NodeFiles) -> Result<(), Cause> {
 fn check(files: &NodeFiles) -> Result<(), Cause> {
     let network = files.read_network()?;
     println!(
-        "{} is valid: {} nodes, {} relays",
+        "{} is valid, nodes: {}, relays: {}",
         files.network.display(),
         network.nodes.len(),
         network.relays.len()

@@ -30,6 +30,20 @@ example, `set_config` configures the relay and STUN directly, once, and `start_d
 starts the resolver itself. Don't copy that, and don't refactor it either: it isn't
 relevant for us, and it would make the fork bigger.
 
+## Our patches
+
+On the `meshy` branch, oldest first. All could go upstream.
+
+| Patch | Why |
+|---|---|
+| Omit empty DERP mesh key | Current `derper` versions reject it |
+| Allow routing subnets through multiple peers | See [lan-routing.md](lan-routing.md) |
+| Log task start and stop instead of printing it | Printing panics when stdout is closed |
+| Look for endpoints as soon as WireGuard has a port | Direct connections took 25 s longer |
+
+Its unit tests for changed crates: `./dev run` with `cargo test -p telio-core -p telio-task
+--lib` inside `libtelio/`.
+
 ## Where things are
 
 | What | Where |
@@ -108,5 +122,9 @@ When calling libtelio:
   first error, so a request that can never succeed stops peers from being updated at
   all. Validate config before sending it. The known cases are in
   [lan-routing.md](lan-routing.md#known-limits).
+- **It blocks on its own runtime**, so it can't be called from async code. `meshy-telio`
+  gives it a thread.
+- **The relay's state only comes through events.** Remember it, there is no call for it.
+- **On Linux, call `set_fwmark` after `start`**, or its packets go into the tunnel.
 - **Success doesn't mean connected.** It means the request was applied. Connection
   state arrives later as node events.

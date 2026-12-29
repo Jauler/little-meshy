@@ -1,11 +1,10 @@
 Things to maybe do. One per line, newest at the bottom. Delete when done or dropped.
 
-- meshy-core and meshyd, the Linux daemon (doc/architecture.md)
-- Get peers from Nord's API, with a JSON file as the alternative (doc/membership.md)
+- Decide on discovery: Nord's API or a public bootstrap node (doc/membership.md)
+- Install meshyd on a real machine: systemd unit and package
+- LAN routing in meshy-core and meshyd (doc/lan-routing.md)
 - Overview page of the network, served locally by any node
-- E2E tests with Docker Compose, replacing the lab scripts: Linux first, then Android (doc/testing.md)
-- Test hole punching across real NATs, using Nord's relays
-- Android app: thin Kotlin app over the Rust core
+- E2E tests with NAT between nodes, and hole punching across real ones
 - Windows support
 - ESP32 or similar: separate relay-only client
 - Nodes announce their own subnets, accepted only where allowed (doc/membership.md)

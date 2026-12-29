@@ -57,6 +57,11 @@ bury the rest. When a repeating condition starts or ends, log that at `debug` or
 - Use `tracing` with fields (`%subnet`, `?trigger`) instead of values built into the
   text, so logs can be filtered. libtelio logs through `tracing` as well, so both end
   up in one log, in order.
+- **`trace` doesn't exist in release builds.** libtelio builds `tracing` with
+  `release_max_level_debug`, and that applies to the whole program. Don't put anything
+  there that is needed to understand a problem on a real machine.
+- `meshyd --log debug` or `MESHY_LOG`; on Android `adb logcat -s meshy`, with debug logs
+  in debug builds.
 - Put a consolidation run in a span that carries its trigger. Every line inside it then
   shows what caused it.
 - Log an error once, where it's handled. Pass it up with context elsewhere.

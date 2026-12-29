@@ -1,7 +1,21 @@
 # Testing
 
-Status: decided, not implemented yet. "Tried" means it was run by hand on the
-development machine (Debian 12, kernel 6.1, x86_64, KVM).
+Status: implemented for Linux and Android, except NAT between nodes. "Tried" means it was
+run by hand on the development machine (Debian 12, kernel 6.1, x86_64, KVM).
+
+## Running them
+
+Everything builds in containers, so only Docker, Python and pytest are needed.
+
+| Command | Runs |
+|---|---|
+| `./dev check` | Formatting, clippy, unit and OS layer tests, coverage of core |
+| `./dev test -p meshyd` | The tests of one crate |
+| `./dev e2e` | Four Linux nodes and a relay, about 80 s |
+| `./dev android`, then `./dev e2e --android` | The same plus a phone. Needs `/dev/kvm` and the Android SDK with the emulator and `system-images;android-30;google_apis;x86_64` |
+
+`--keep` leaves the containers running, to look around with `docker exec
+meshy-e2e-kernel1-1 meshy status`. Build results are in the volume `meshy-build-cache`.
 
 ## Levels
 
@@ -18,13 +32,14 @@ together; it isn't the place to cover branches.
 
 ## Core: fully covered by unit tests
 
-Everything core talks to sits behind a trait with a fake: libtelio, the OS layer, the
-source of the peer map (Nord's API or a file) and the clock. No unit test needs root,
-a network or real waiting.
+libtelio and the OS layer sit behind traits with fakes. No unit test needs root, a network
+or real waiting: tests pause tokio's clock, which works as long as core only uses
+`tokio::time`.
 
-- Measure coverage, and fail the build when it drops.
-- The only exception is the thin code that calls the real libtelio. Keep logic out of
-  it. E2E covers it.
+- `./dev cov` fails when a line isn't covered. An unreachable line usually means the code
+  is structured wrongly, not that the rule needs an exception.
+- The thin code that calls the real libtelio is in its own crate, `meshy-telio`. Keep
+  logic out of it. E2E covers it.
 - For consolidation, always test that a second run with nothing changed does nothing,
   and that a failed step is retried.
 
@@ -42,22 +57,25 @@ WireGuard interface and a tun device, adding an address, a route in our own tabl
 the fwmark rule. This needs unprivileged user namespaces, and the `wireguard` module
 already loaded.
 
+Each test in `linux.rs` moves its thread into a network namespace of its own, so they can
+run at the same time. `./dev test` provides the outer one.
+
 ## E2E
 
 Docker Compose, with scenarios in Python and pytest as in libtelio's `nat-lab`. A
 scenario shouldn't care which OS a node runs, so the same one can run on all of them.
 
-First scenarios: ping directly, ping through the relay with direct UDP blocked, restart
-keeps the identity, recovery after a crash.
+There are two nodes per adapter, so every combination is covered. `meshyd` is started with
+`docker exec` and not as the container's command: killing it then leaves its interface
+behind, as a crash on a real machine does.
 
-Keep it isolated from the internet: own relay, and the peer map from a file.
+Keep it isolated from the internet: own relay, and a network without a way out.
 
 ### Android
 
-Tried: the Android 11 emulator (`google_apis`, x86_64) headless in a container. A small
-app created a tunnel through `VpnService`, and ping through it worked. The guest also
-reached another container over ICMP and UDP. Boot took about 35 s, the whole run 66 s,
-and memory about 3 GB. libtelio on Android has **not** been tried.
+The Android 11 emulator runs headless in a container. It boots in about 40 s while the
+Linux tests run, and takes about 3 GB of memory. The tests turn Google Play services off
+first, so they also show that the app doesn't need them.
 
 - It is a virtual machine inside the container and needs `/dev/kvm`.
 - The Android SDK can be mounted read-only, with the virtual device created inside the
@@ -65,8 +83,10 @@ and memory about 3 GB. libtelio on Android has **not** been tried.
 - Flags used: `-no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect`.
 - VPN consent without tapping: `adb shell appops set <package> ACTIVATE_VPN allow`.
 - `sys.boot_completed` comes before the network is up. Wait for a route as well.
+- `am start -W` never returns for an activity without a screen.
 - Keep a reference to the `ParcelFileDescriptor` of the tunnel for as long as it's used.
-  Otherwise the garbage collector closes it, and the tunnel disappears.
+  Otherwise the garbage collector closes it, and the tunnel disappears. We avoid this by
+  detaching the descriptor and handing it to libtelio.
 - The guest is behind the emulator's own NAT. That is a useful case, but other nodes
   can't reach it directly. `nat-lab` bridges it with a TAP interface where that matters.
 
@@ -83,6 +103,12 @@ Android and Windows are heavy, so run one at a time on a development machine.
   kernel doesn't have. It would also run on the host's kernel instead of Android's.
 
 ## What still needs real devices
+
+Done by hand on 2026-12-29: a OnePlus 5 with Android 10 and `meshyd` in a container on a
+laptop, in the same Wi-Fi. Direct connection after 2 s, ping both ways without loss, also
+after the relay was stopped.
+
+Still open:
 
 Battery use, switching between Wi-Fi and mobile data, manufacturer restrictions on
 background apps, real carrier NATs, and Nord's relays and API.

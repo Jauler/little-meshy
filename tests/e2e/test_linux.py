@@ -43,7 +43,7 @@ def test_nodes_are_removed_and_added_by_a_reload(mesh, network):
     pid = mesh[0].run("pgrep -x meshyd").stdout
     network.write(mesh[:3])
     try:
-        assert "3 nodes" in mesh[0].run("meshy check").stdout
+        assert "nodes: 3" in mesh[0].run("meshy check").stdout
         mesh[0].run("meshy reload")
         assert mesh[0].link(mesh[3]) is None
         assert not mesh[0].pings(mesh[3], 1)

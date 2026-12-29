@@ -1,6 +1,19 @@
 # Architecture
 
-Status: decided, not implemented yet.
+Status: the MVP is implemented. Linux and Android nodes that share a hand-written network
+file reach each other's mesh IPs. Services and capabilities below are decided, not built.
+
+## Crates
+
+| Crate | What it is |
+|---|---|
+| `meshy-core` | Network file, keys, the engine. Knows libtelio and the OS only as traits |
+| `meshy-telio` | Implements core's `Transport` with libtelio. Only translates |
+| `meshyd` | Linux layer, daemon `meshyd` and command line tool `meshy` |
+| `meshy-android` | What the Kotlin app in `android/` calls, through UniFFI |
+
+`meshy-telio` is separate so that core builds and tests without libtelio, and needs no
+exception from full coverage.
 
 ## Three layers
 
@@ -9,7 +22,7 @@ Status: decided, not implemented yet.
    tunnel, addresses, routes, firewall, NAT, clipboard, file access
         | capabilities, events            ^ wanted OS state
         v                                 |
- meshy-core       runs libtelio, identity, peer map, services (files, clipboard...)
+ meshy-core       runs libtelio, identity, network file, services (files, clipboard...)
         | whole mesh config               ^ peer states
         v                                 |
  libtelio         network transport: WireGuard, direct paths, relays
@@ -51,6 +64,31 @@ Assumed, not tested:
 - A root daemon on Linux can't reach the desktop clipboard without a helper in the
   user's session.
 
+## The engine
+
+One task in `engine.rs` owns all state and takes events from a queue, so there are no
+locks. Not obvious from the code:
+
+- **The mesh is only sent to libtelio when it differs** from what it last accepted.
+  `set_config` does real work each time, and libtelio has its own tick.
+- **A trigger that needs an action is stored until the action worked**, like
+  `Running::reconnect`. Otherwise a failure would be forgotten with the event.
+- **The OS layer may return a new tunnel at any time.** Android can only replace tunnels.
+  Linux does it when the interface was deleted; libtelio can't take a new one there, so
+  the engine starts everything again. That costs about 10 s and is rare.
+- **A panic ends the process** (`panic = "abort"`). A panic in a libtelio thread once left
+  a daemon that kept retrying without a chance. A restart cleans up and works.
+
+## The network file
+
+- The same file on all machines. A node finds itself by its key, so there is nothing to
+  adapt per machine.
+- **Relays have no key in it.** libtelio accepts any key a relay presents (read in
+  `exchange_keys` in `telio-relay/src/derp/proto.rs`, and seen in a test with a wrong one).
+  A relay sees who talks to whom and when, but no content.
+- "Offline" means no connection right now. libtelio keeps trying forever and calls that
+  "connecting", which says nothing to a user about a device that is off.
+
 ## Tunnel creation
 
 This is the one place where the layers don't separate cleanly:
@@ -63,6 +101,12 @@ This is the one place where the layers don't separate cleanly:
 
 ## Android decisions
 
+- `VpnService` keeps the app alive while the tunnel is open, so there is no foreground
+  notification. Android starts the service again if the app dies.
+- libtelio can't see network changes on Android. The app reports them, but only when an
+  IPv4 address changed (`NetworkTracker`), because reconnecting interrupts connections.
+- Backups are off, since they would copy the private key.
+- `DebugActivity` lets tests control the app through adb. It's only in debug builds.
 - **No Google Play services**, directly or through a library, so the app also works on
   phones without them. The build fails if one gets in. This rules out Firebase push
   messages for waking the app; anything like that has to go through the mesh.
