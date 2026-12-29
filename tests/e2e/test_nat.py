@@ -4,7 +4,7 @@ from itertools import permutations
 
 import pytest
 
-from mesh import HERE, Hub, Node, one_by_one, run, wait_until
+from mesh import HERE, Hub, Node, one_by_one, run, save_logs, wait_until
 
 ROUTERS = {"kernel": "10.88.0.11", "neptun1": "10.88.0.12", "neptun2": "10.88.0.13"}
 
@@ -33,6 +33,7 @@ def nat(containers, request):
     for node in one_by_one(nodes):
         node.refresh()
     yield hub, nodes
+    save_logs()
     if not request.config.getoption("--keep"):
         compose("down")
 

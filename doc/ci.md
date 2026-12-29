@@ -1,7 +1,7 @@
 # CI and releases
 
-Status: all jobs pass on GitHub, except `release`, which hasn't run yet. Its signing step was
-tried locally with a throwaway key. See `.github/workflows/ci.yml`.
+Status: all jobs work, and `v0.1.0` was the first release. `e2e-android` still fails now and
+then, see `bugs.txt`. The workflow is `.github/workflows/ci.yml`.
 
 It runs for every pushed branch and version tag, and by hand. Not for pull requests: work
 here doesn't go through them, and every push would run twice. Every job only calls `./dev`,
@@ -28,6 +28,10 @@ so a failure can be repeated on a development machine.
   but not each other's, and all share one size limit.
 - **`e2e-android` gets the APK from `build`**, because the Android build image and the
   emulator together may not fit on a runner's disk.
+- **Both E2E jobs keep their logs for two weeks** as `logs-e2e-linux-1` and
+  `logs-e2e-android-1`, at the bottom of the run's page. The number is the attempt, so
+  running a failed job again keeps the first logs. They're kept for good runs too, to compare
+  with. What is in them: [testing.md](testing.md#e2e).
 - **Actions are pinned to commits.** A tag could be moved to other code.
 
 ## Versions

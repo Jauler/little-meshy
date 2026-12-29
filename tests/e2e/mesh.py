@@ -7,6 +7,7 @@ import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
 HERE = Path(__file__).parent
+LOGS = HERE / "logs"
 
 def run(*command, check=True, timeout=30, **options):
     result = subprocess.run(
@@ -20,6 +21,14 @@ def compose(*arguments):
     command = ["docker", "compose", "-f", HERE / "compose.yaml", *arguments]
     # Long enough to build the images the first time
     return run(*command, timeout=900)
+
+
+def save_logs():
+    """All that the containers have logged, before they are removed. Routers have no log."""
+    names = run("docker", "ps", "--all", "--filter", "name=^/?meshy-(e2e|nat)-",
+                "--format", "{{.Names}}").stdout.split()
+    for name in names:
+        run("docker", "cp", f"{name}:/tmp/log", LOGS / f"{name}.log", check=False)
 
 
 def wait_until(condition, seconds, what):

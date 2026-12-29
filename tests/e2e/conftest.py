@@ -1,8 +1,10 @@
+import shutil
 import subprocess
+from datetime import datetime, timezone
 
 import pytest
 
-from mesh import HERE, Hub, Node, Phone, compose, one_by_one
+from mesh import HERE, LOGS, Hub, Node, Phone, compose, one_by_one, save_logs
 
 NAMES = ["kernel1", "kernel2", "neptun1", "neptun2"]
 
@@ -15,6 +17,7 @@ def containers(request):
     android = ["--profile", "android"] if request.config.getoption("--android") else []
     compose(*android, "up", "--build", "--detach", "--quiet-pull")
     yield
+    save_logs()
     if not request.config.getoption("--keep"):
         compose(*android, "down", "--volumes")
 
@@ -56,6 +59,21 @@ def phone(mesh, hub, request):
 def pytest_addoption(parser):
     parser.addoption("--android", action="store_true", help="add an emulated phone")
     parser.addoption("--keep", action="store_true", help="leave the containers running")
+
+
+def pytest_sessionstart():
+    shutil.rmtree(LOGS, ignore_errors=True)
+    LOGS.mkdir()
+
+
+def pytest_runtest_logreport(report):
+    """Shows which part of the logs belongs to which test"""
+    ended = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+    with open(LOGS / "tests.log", "a") as file:
+        file.write(f"{ended} {report.outcome} {report.when} of {report.nodeid}, "
+                   f"took {report.duration:.1f} s\n")
+        if report.failed:
+            file.write(f"{report.longreprtext}\n")
 
 
 @pytest.hookimpl(hookwrapper=True)

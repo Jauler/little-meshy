@@ -78,12 +78,27 @@ settings change them and put them back.
 Let nodes connect one by one, with `one_by_one` in `mesh.py`. All containers share the
 WireGuard of the host's kernel, and when both ends start a handshake at the same moment, each
 cancels the other's, over and over. Two nodes were without a session for more than 15 s,
-while libtelio called them connected, as it only looks at received bytes.
+while libtelio called them connected, as it only looks at received bytes. This makes it rarer,
+but isn't enough: libtelio later moves both ends to the direct path at the same moment
+(seen on GitHub, 4 ms apart).
 
 On the phone, ask the app for its status, don't search its log: Android drops lines when
 there are many, and a test once failed because of that.
 
 Keep it isolated from the internet: own relay, and a network without a way out.
+
+Every run leaves complete logs in `tests/e2e/logs/`, also when all is well. The next run
+replaces them.
+
+| File | Has |
+|---|---|
+| `tests.log` | When each test ended and how, with the reason of failures. Start here to find the right time |
+| `meshy-e2e-hub-1.log`, `meshy-nat-hub-1.log` | The hub and its relay |
+| `meshy-e2e-kernel1-1.log` and so on | `meshyd`, our crates and libtelio, at debug level |
+| `meshy-e2e-phone-1.log` | The phone's whole system log. The app is the tag `meshy`, Kotlin and Rust alike |
+
+All times are UTC. Debug builds of libtelio write private keys to the log. That's fine for
+these nodes, whose keys are made for one run.
 
 ### Android
 

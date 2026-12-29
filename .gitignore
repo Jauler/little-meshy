@@ -12,5 +12,6 @@
 /android/build/
 /android/local.properties
 __pycache__/
+/tests/e2e/logs/
 /crates/meshy-hub/web/node_modules/
 /crates/meshy-hub/web/dist/

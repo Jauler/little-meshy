@@ -22,5 +22,11 @@ image.sysdir.1=system-images/android-30/google_apis/x86_64/
 tag.id=google_apis
 disk.dataPartition.size=2G
 I
+# Read all the time, because Android only keeps the last part. The app's Kotlin and Rust code
+# log as "meshy", the rest tells what the system did. Times are like in the other logs.
+while true; do
+    adb wait-for-device logcat -v threadtime -v year -v UTC || true
+    sleep 1
+done > /tmp/log 2>&1 &
 exec emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
     -gpu swiftshader_indirect -memory 2048 -cores 2
