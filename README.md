@@ -7,7 +7,7 @@ Status: early setup, nothing usable yet.
 
 ## Getting the source
 
-    git clone --recurse-submodules <repo>
+    git clone --recurse-submodules https://github.com/Jauler/little-meshy.git
 
 or, in an existing checkout:
 
@@ -16,4 +16,4 @@ or, in an existing checkout:
 ## Layout
 
 - `doc/`: decisions and inner workings, written for agents
-- `libtelio/`: submodule with our patches on top of v8.1.3
+- `libtelio/`: submodule, [our fork](https://github.com/Jauler/libtelio) with patches on the `meshy` branch, based on v8.1.3

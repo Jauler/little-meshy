@@ -1,3 +1,4 @@
 [submodule "libtelio"]
 	path = libtelio
-	url = https://github.com/NordSecurity/libtelio.git
+	url = https://github.com/Jauler/libtelio.git
+	branch = meshy

@@ -4,7 +4,6 @@ Things to maybe do. One per line, newest at the bottom. Delete when done or drop
 - Get peers from Nord's API, with a JSON file as the alternative
 - Move the Docker test lab into the repo
 - Test hole punching across real NATs, using Nord's relays
-- Create a libtelio fork and point the submodule at it
 - Android app: thin Kotlin app over the Rust core
 - Windows support
 - ESP32 or similar: separate relay-only client
