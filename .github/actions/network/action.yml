@@ -1,13 +1,17 @@
 name: Prepare the kernel
-description: What the tests need for their own networks
+description: What the tests need for their own networks, and pytest
 runs:
   using: composite
   steps:
-    - shell: bash
-      run: |
-        # Containers can use the module, but not load it
-        sudo modprobe wireguard
-        # Ubuntu 24.04 otherwise takes away the rights unshare gives
-        sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0
-        sudo apt-get update -qq
-        sudo apt-get install -y -qq --no-install-recommends python3-pytest > /dev/null
+    # With time limits, because this once hung until the whole job timed out
+    - name: Load WireGuard
+      shell: bash
+      # Containers can use the module, but not load it
+      run: sudo timeout 60 modprobe wireguard
+    - name: Allow unshare
+      shell: bash
+      # Ubuntu 24.04 otherwise takes away the rights unshare gives
+      run: sudo timeout 60 sysctl kernel.apparmor_restrict_unprivileged_userns=0
+    - name: Install pytest
+      shell: bash
+      run: timeout 120 python3 -m pip install --quiet --user --break-system-packages pytest==8.4.2
