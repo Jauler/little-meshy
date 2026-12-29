@@ -61,6 +61,12 @@ This is the one place where the layers don't separate cleanly:
   existing one (`set_tun` in `linux_native_wg.rs` returns `UnsupportedAdapter`). The OS
   layer picks the name and adapter, and cleans up leftovers.
 
+## Android decisions
+
+- **No Google Play services**, directly or through a library, so the app also works on
+  phones without them. The build fails if one gets in. This rules out Firebase push
+  messages for waking the app; anything like that has to go through the mesh.
+
 ## Linux decisions
 
 - **Use kernel WireGuard where available** (`linux-native`), and fall back to userspace

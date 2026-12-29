@@ -1945,9 +1945,13 @@ dependencies = [
 name = "meshy-android"
 version = "0.1.0"
 dependencies = [
- "serde_json",
- "telio-core",
+ "ipnet",
+ "meshy-core",
+ "meshy-telio",
  "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
  "uniffi",
 ]
 

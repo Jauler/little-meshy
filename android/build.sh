@@ -10,4 +10,4 @@ cargo ndk -t arm64-v8a -t x86_64 --platform 28 -o $out/jniLibs build --locked -p
 cargo run --locked -q -p meshy-android --features bindgen --bin uniffi-bindgen -- generate \
     --library "$CARGO_TARGET_DIR/aarch64-linux-android/debug/libmeshy_android.so" \
     --language kotlin --no-format --out-dir $out/kotlin
-cd android && ./gradlew --console=plain -q "${@:-assembleDebug}"
+cd android && ./gradlew --console=plain -q ${@:-testDebugUnitTest assembleDebug}

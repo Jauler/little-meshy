@@ -1,36 +1,170 @@
 package lt.meshy.app
 
+import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
+import android.os.Build
 import android.util.Log
-import kotlin.concurrent.thread
-import uniffi.meshy_android.Host
-import uniffi.meshy_android.Trial
+import java.net.Inet4Address
+import java.util.concurrent.Executors
+import uniffi.meshy_android.MeshException
+import uniffi.meshy_android.MeshNode
+import uniffi.meshy_android.Platform
+import uniffi.meshy_android.Status
+import uniffi.meshy_android.TunnelSettings
+import uniffi.meshy_android.startLogging
 
-class MeshVpnService : VpnService(), Host {
-    private var trial: Trial? = null
+/** Runs the node. Android keeps the service alive for as long as the tunnel is open. */
+class MeshVpnService : VpnService(), Platform {
+    /** Starting and stopping block, and must not overlap */
+    private val worker = Executors.newSingleThreadExecutor()
+    private val networks = NetworkTracker()
+    private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
 
-    override fun onStartCommand(intent: Intent, flags: Int, startId: Int): Int {
-        thread {
-            try {
-                trial?.stop()
-                val tun = Builder().setSession("little-meshy")
-                    .addAddress(intent.getStringExtra("ip")!!, 32)
-                    .addRoute("100.64.0.0", 10).setMtu(1420).establish()!!
-                val mesh = String(android.util.Base64.decode(intent.getStringExtra("mesh"), 0))
-                val t = Trial.start(tun.detachFd(), intent.getStringExtra("key")!!, mesh, this)
-                trial = t
-                while (trial === t) {
-                    Log.i("MESHY", "STATUS " + t.status())
-                    Thread.sleep(3000)
-                }
-            } catch (e: Throwable) {
-                Log.e("MESHY", "failed", e)
-            }
-        }
-        return START_NOT_STICKY
+    @Volatile
+    private var node: MeshNode? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        startLogging(if (BuildConfig.DEBUG) DEBUG_LOG else RELEASE_LOG)
+        rememberCurrentNetworks()
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        connectivity.registerNetworkCallback(request, networkCallback)
+        current = this
     }
 
-    override fun protect(fd: Int): Boolean = super<VpnService>.protect(fd)
-    override fun log(line: String) { line.chunked(3500).forEach { Log.d("MESHY", it) } }
+    /** The intent is null when Android starts the service again after the app died. */
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            Log.d(TAG, "asked to stop")
+            worker.execute { stopNode(); stopSelf() }
+            return START_NOT_STICKY
+        }
+        Log.d(TAG, "asked to start, again=${intent == null}")
+        worker.execute(::startNode)
+        return START_STICKY
+    }
+
+    private fun startNode() {
+        val store = Store(filesDir)
+        val network = store.network
+        try {
+            val running = node
+            when {
+                network == null -> fail("import a network file first")
+                running != null -> running.apply(network, store.key)
+                else -> node = MeshNode.start(network, store.key, this)
+            }
+            if (network != null) lastError = null
+        } catch (e: MeshException.Failed) {
+            fail(e.reason)
+        }
+    }
+
+    private fun fail(reason: String) {
+        Log.e(TAG, "can't start: $reason")
+        lastError = reason
+        if (node == null) stopSelf()
+    }
+
+    private fun stopNode() {
+        node?.stop()
+        node = null
+    }
+
+    /** The user turned on another VPN, or turned this one off in the system settings. */
+    override fun onRevoke() {
+        Log.i(TAG, "the VPN was turned off by the system")
+        worker.execute { stopNode(); stopSelf() }
+    }
+
+    override fun onDestroy() {
+        current = null
+        connectivity.unregisterNetworkCallback(networkCallback)
+        worker.execute(::stopNode)
+        worker.shutdown()
+        super.onDestroy()
+    }
+
+    override fun openTunnel(settings: TunnelSettings): Int {
+        val builder = Builder().setSession("little-meshy").setMtu(settings.mtu.toInt())
+            .addAddress(settings.address, 32)
+        settings.routes.forEach { builder.addRoute(it.address, it.prefix.toInt()) }
+        // Otherwise Android treats all traffic as if it cost money
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
+        val tunnel = try {
+            builder.establish()
+        } catch (e: RuntimeException) {
+            throw MeshException.Failed("Android refused the tunnel: $e")
+        }
+        return tunnel?.detachFd()
+            ?: throw MeshException.Failed("the VPN permission is missing, turn it on in the app")
+    }
+
+    // Both VpnService and Platform have this function
+    override fun protect(socket: Int): Boolean = super<VpnService>.protect(socket)
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) =
+            report(networks.update(network.toString(), properties.ipv4()), network)
+
+        override fun onLost(network: Network) = report(networks.lost(network.toString()), network)
+
+        private fun report(changed: Boolean, network: Network) {
+            Log.d(TAG, "network $network reported, changed=$changed")
+            if (changed) node?.networkChanged()
+        }
+    }
+
+    /** Callbacks for these arrive right away and aren't changes */
+    @Suppress("DEPRECATION") // the replacement is the callback itself
+    private fun rememberCurrentNetworks() = connectivity.allNetworks.forEach { network ->
+        val vpn = connectivity.getNetworkCapabilities(network)
+            ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ?: true
+        val properties = connectivity.getLinkProperties(network)
+        if (!vpn && properties != null) networks.update(network.toString(), properties.ipv4())
+    }
+
+    private fun LinkProperties.ipv4(): Set<String> =
+        linkAddresses.filter { it.address is Inet4Address }.map { it.toString() }.toSet()
+
+    companion object {
+        private const val TAG = "meshy"
+        private const val ACTION_STOP = "lt.meshy.app.STOP"
+        private const val RELEASE_LOG = "info,telio=warn,neptun=warn"
+        private const val DEBUG_LOG = "debug,neptun=info"
+
+        @Volatile
+        private var current: MeshVpnService? = null
+
+        /** Why it isn't running, for the screen */
+        @Volatile
+        var lastError: String? = null
+            private set
+
+        val isRunning get() = current?.node != null
+
+        /** Blocks, so don't call it on the main thread. */
+        fun status(): Status? = current?.node?.status()
+
+        /** Also makes a running node read the network file again. */
+        fun start(context: Context) {
+            context.startService(Intent(context, MeshVpnService::class.java))
+        }
+
+        fun stop(context: Context) {
+            if (current == null) return
+            context.startService(
+                Intent(context, MeshVpnService::class.java).setAction(ACTION_STOP)
+            )
+        }
+    }
 }

@@ -23,6 +23,7 @@ use meshy_core::transport::{Links, Transport};
 use meshy_core::Cause;
 
 /// Marks libtelio's own packets on Linux, so that rules can keep them out of the tunnel
+#[cfg(target_os = "linux")]
 pub const FWMARK: u32 = telio_core::telio_utils::LIBTELIO_FWMARK;
 
 /// How long unfinished work inside libtelio may delay stopping
@@ -174,9 +175,8 @@ impl Worker {
             tun,
             ..Default::default()
         })?;
-        if cfg!(target_os = "linux") {
-            device.set_fwmark(FWMARK)?;
-        }
+        #[cfg(target_os = "linux")]
+        device.set_fwmark(FWMARK)?;
         Ok(())
     }
 
