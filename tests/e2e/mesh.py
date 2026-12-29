@@ -42,8 +42,8 @@ def wait_until(condition, seconds, what):
 
 
 def one_by_one(nodes):
-    """For whatever makes nodes connect to each other. Containers share the host's WireGuard,
-    and its handshakes can cancel each other for a long time when both ends start at once."""
+    """For whatever makes nodes connect to each other. Handshakes can cancel each other for
+    a long time when both ends start at once, see doc/past_bugs/nodes-without-a-session.md."""
     for i, node in enumerate(nodes):
         if i:
             time.sleep(2)

@@ -1,0 +1,19 @@
+# Past bugs
+
+Root causes that took work to find, so that nobody has to find them twice. Search here
+first when something looks familiar: the same cause often shows up in another place.
+
+| Bug | Seen as |
+|---|---|
+| [nodes-without-a-session.md](nodes-without-a-session.md) | Two nodes can't ping each other for up to 30 s after a start, while their status says they're connected |
+| [late-direct-connection.md](late-direct-connection.md) | Direct connections took 25 s longer than needed |
+| [hub-without-web-page.md](hub-without-web-page.md) | The hub was deployed without its web page, though the build succeeded |
+| [closed-stdout.md](closed-stdout.md) | libtelio panicked when nobody read its output |
+
+## Adding one
+
+When the cause was not obvious from the symptom. One file per bug, with: what was seen, the
+root cause, how it was proven, the fix, and what to learn from it. Also name explanations
+that turned out wrong. Say what is proven and what isn't, as in the other docs.
+
+Bugs that aren't fixed yet are in `bugs.txt`.

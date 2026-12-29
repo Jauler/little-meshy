@@ -114,6 +114,8 @@ def test_settings_that_do_not_work_change_nothing(mesh, hub):
     mesh[1].refresh()
     wait_until(lambda: hub.applied(mesh[1])["state"] == "applied", 20, "the hub knows")
     assert mesh[1].status()["problems"] == []
+    # Or it connects to nodes that the next test has already restarted
+    wait_until(lambda: all_linked(mesh, "direct"), 60, "all are direct again")
 
 
 def test_direct_paths_only_while_busy(mesh, hub):

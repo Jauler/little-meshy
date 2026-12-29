@@ -22,6 +22,12 @@ differently, with `--android` for changes to core or the app. See `doc/testing.m
 - Commit inside `libtelio/` first, then commit the submodule update here separately.
 - `libfirewall` is not used, so libtelio's `allow_*` peer flags enforce nothing.
 
+## Hunting bugs
+
+Look in `doc/past_bugs/` first: the same cause may have been found before. When you find a
+root cause that wasn't obvious, add it there in the same change as the fix. Prove a cause
+with logs or a reproduction before fixing it; don't stop at an explanation that merely fits.
+
 ## Tracking
 
 `ideas.txt` and `bugs.txt` are the project tracker, one item per line. Add bugs you
