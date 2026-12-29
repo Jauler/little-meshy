@@ -1,0 +1,13 @@
+name: Prepare the kernel
+description: What the tests need for their own networks
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        # Containers can use the module, but not load it
+        sudo modprobe wireguard
+        # Ubuntu 24.04 otherwise takes away the rights unshare gives
+        sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq --no-install-recommends python3-pytest > /dev/null

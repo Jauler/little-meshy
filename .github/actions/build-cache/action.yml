@@ -1,0 +1,31 @@
+name: Build cache
+description: Keeps the volume of ./dev between runs
+inputs:
+  name:
+    description: Jobs with the same name share a cache
+    required: true
+  save:
+    description: Whether to update the cache
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        # The volume ./dev uses, but in a folder that actions/cache can reach
+        mkdir -p "$HOME/build-cache/home" "$HOME/build-cache/target"
+        docker volume create --opt type=none --opt o=bind --opt device="$HOME/build-cache" meshy-build-cache
+        echo "MESHY_LIBTELIO=$(git rev-parse HEAD:libtelio)" >> "$GITHUB_ENV"
+    # Only main saves: caches of other branches can't be shared, and push out the useful ones
+    - if: inputs.save == 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/build-cache
+        key: ${{ inputs.name }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'docker/build.Dockerfile') }}-${{ env.MESHY_LIBTELIO }}
+        restore-keys: ${{ inputs.name }}-
+    - if: inputs.save != 'true' || github.ref != 'refs/heads/main'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/build-cache
+        key: ${{ inputs.name }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'docker/build.Dockerfile') }}-${{ env.MESHY_LIBTELIO }}
+        restore-keys: ${{ inputs.name }}-

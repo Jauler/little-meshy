@@ -17,6 +17,8 @@ Everything builds in containers, so only Docker, Python and pytest are needed.
 `--keep` leaves the containers running, to look around with `docker exec
 meshy-e2e-kernel1-1 meshy status`. Build results are in the volume `meshy-build-cache`.
 
+GitHub runs all of this as well, see [ci.md](ci.md).
+
 ## Levels
 
 | Level | Covers | Runs |
