@@ -47,6 +47,9 @@ On the `meshy` branch. All could go upstream.
 | Tell the bytes exchanged with each peer | For the hub's web page, see [hub.md](hub.md#traffic-and-paths). Only adds `Device::peer_traffic` |
 | Send all STUN requests through WireGuard | See [stun.md](stun.md). Off unless `stun_ping_port` is set |
 
+Push `libtelio/` before this repo, or every job on GitHub fails at the checkout. Pushing this
+repo with `git push --recurse-submodules=check` refuses when its commit isn't there yet (happened).
+
 Its unit tests for changed crates: `./dev run` with `cargo test -p telio-core -p telio-task
 -p telio-traversal -p telio-model -p telio-proxy -p telio-wg --lib` inside `libtelio/`.
 
