@@ -89,6 +89,12 @@ point 5 matters, see [lan-routing.md](lan-routing.md).
 
 ## What this means for meshyd
 
+Decision: `meshyd` follows the same principle for the system state it manages itself.
+It keeps what was requested and repeatedly brings the actual state in line with it. Its
+design is still open.
+
+When calling libtelio:
+
 - **Send the whole wanted state.** `set_config` replaces the previous config; there is
   no call to add or change one peer. To change anything, build the full config again.
 - **An error doesn't mean nothing changed.** Most calls store the request before
