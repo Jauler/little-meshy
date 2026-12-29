@@ -22,6 +22,8 @@ android {
         // Has to grow with every release
         versionCode = version[0] * 1_000_000 + version[1] * 1_000 + version[2]
         versionName = version.joinToString(".")
+        // JNA comes for more, and the app could then be installed where our library is missing
+        ndk { abiFilters += setOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
     // In the repository, so that a debug build from anywhere can update any other. It protects
     // nothing: releases have a different, secret key.

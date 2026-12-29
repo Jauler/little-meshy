@@ -20,7 +20,7 @@ FROM linux AS android
 RUN apt-get update -qq \
     && apt-get install -y -qq --no-install-recommends openjdk-17-jdk-headless unzip \
     && rm -rf /var/lib/apt/lists/*
-RUN rustup target add aarch64-linux-android x86_64-linux-android \
+RUN rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android \
     && CARGO_HOME=/usr/local/cargo CARGO_TARGET_DIR=/tmp/t cargo install --locked --version 4.1.2 cargo-ndk \
     && rm -rf /tmp/t /usr/local/cargo/registry
 ENV ANDROID_HOME=/opt/android ANDROID_NDK_HOME=/opt/android/ndk/26.3.11579264

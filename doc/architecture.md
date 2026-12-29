@@ -117,6 +117,9 @@ This is the one place where the layers don't separate cleanly:
 - "Connected" means that the relay or any direct path works (`Status::is_connected`), so
   the app doesn't look broken while only the hub is down.
 - The screen asks for the status every second while it's visible, but draws only changes.
+- One APK for 64-bit and 32-bit ARM and x86-64. `abiFilters` keeps it to these: JNA brings
+  its library for more, and Android then installs the app where ours is missing. `v0.1.0` was
+  like that on 32-bit tablets. The emulator only covers x86-64.
 - Views and drawables of our own instead of AndroidX or Material, to keep the app small.
   `Switch` removes the margins of an `<inset>` thumb, so the knob is a `<layer-list>`.
 - The color for connected is the one of the launcher icon, so the debug app looks different

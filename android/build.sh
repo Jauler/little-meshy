@@ -13,7 +13,8 @@ out=android/app/build/rust
 export GRADLE_USER_HOME=$HOME/.gradle
 
 rm -rf $out && mkdir -p $out/jniLibs $out/kotlin
-cargo ndk -t arm64-v8a -t x86_64 --platform 28 -o $out/jniLibs build --locked $flags -p meshy-android --lib
+# The same list as abiFilters in app/build.gradle.kts
+cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 --platform 28 -o $out/jniLibs build --locked $flags -p meshy-android --lib
 cargo run --locked -q -p meshy-android --features bindgen --bin uniffi-bindgen -- generate \
     --library "$CARGO_TARGET_DIR/aarch64-linux-android/$build/libmeshy_android.so" \
     --language kotlin --no-format --out-dir $out/kotlin
