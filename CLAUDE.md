@@ -1,0 +1,18 @@
+# little-meshy
+
+Lightweight P2P mesh VPN for personal use, with access to LANs behind nodes.
+Rust core and daemon on top of a patched libtelio; Kotlin only for a thin Android app.
+Platforms: Linux first, then Android, maybe Windows.
+
+## Before changing anything
+
+Read `doc/README.md` and the docs it lists for the area you are touching. They hold
+decisions, reasons and pitfalls that the code doesn't show. If your change makes a
+doc wrong, or involves a decision worth keeping, update `doc/` in the same change.
+
+## libtelio submodule
+
+- Our patches live on its `meshy` branch, based on v8.1.3. Keep them few and small;
+  anything that can live in our own crates should.
+- Commit inside `libtelio/` first, then commit the submodule update here separately.
+- `libfirewall` is not used, so libtelio's `allow_*` peer flags enforce nothing.
