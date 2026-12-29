@@ -14,3 +14,4 @@ Say where it is and how it was found (seen, or only read in code).
 - libtelio: one lost STUN packet delays the next attempt by endpoint_interval_secs, so by 2 minutes with our battery settings (read in code)
 - libtelio: the first pings after connecting two kernel nodes can be up to 1 s late through a relay (with derper and with our hub), and lost or up to 3 s late after switching to a direct path (seen in lab, not always)
 - libtelio: a peer counts as connected as soon as anything is received, also handshakes that never finish, so our status can say "direct" without a session. Seen between two nodes on one kernel, whose handshakes cancelled each other for over 15 s (seen in E2E, on GitHub and here)
+- dev: checkouts of this repo in several folders share meshy-build-cache, and cargo may use results of the other one; the hub was once deployed without its web page because of that. ./dev hub works around it, the rest doesn't (seen)

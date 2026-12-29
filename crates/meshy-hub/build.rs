@@ -15,7 +15,9 @@ const FILES: [&str; 5] = [
 ];
 
 fn main() -> io::Result<()> {
-    let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("web/dist");
+    // Not with env!, which remembers the checkout that compiled this first
+    let crate_folder = env::var_os("CARGO_MANIFEST_DIR").ok_or(io::ErrorKind::NotFound)?;
+    let built = Path::new(&crate_folder).join("web/dist");
     println!("cargo::rerun-if-changed={}", built.display());
     let folder = if built.join("index.html").exists() {
         built
