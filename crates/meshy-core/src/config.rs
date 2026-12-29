@@ -7,7 +7,7 @@ use std::net::Ipv4Addr;
 use std::ops::Range;
 
 use ipnet::Ipv4Net;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use toml::Spanned;
 
 use crate::keys::PublicKey;
@@ -17,7 +17,7 @@ pub const MESH_NET: Ipv4Net = Ipv4Net::new_assert(Ipv4Addr::new(100, 64, 0, 0), 
 /// libtelio's internal peers use the start of this range
 const RESERVED_NET: Ipv4Net = Ipv4Net::new_assert(Ipv4Addr::new(100, 64, 0, 0), 24);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Node {
     pub name: String,
     pub ip: Ipv4Addr,
@@ -26,7 +26,7 @@ pub struct Node {
 
 /// The relay's public key isn't in here, because libtelio accepts any. Relays can't read
 /// mesh traffic, and with TLS the certificate proves who they are.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Relay {
     pub host: String,
     pub ip: Ipv4Addr,
@@ -42,7 +42,7 @@ pub struct Network {
 }
 
 /// The network as one node sees it
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mesh {
     pub node: Node,
     pub peers: Vec<Node>,
@@ -103,6 +103,14 @@ fn yes() -> bool {
     true
 }
 
+pub const NAME_RULE: &str = "a name has 1 to 63 lowercase letters, digits or dashes";
+
+/// Whether a node can be called this, see [`NAME_RULE`]
+pub fn is_name(name: &str) -> bool {
+    let valid = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    (1..=63).contains(&name.len()) && name.chars().all(valid)
+}
+
 /// Collects problems together with where they are
 struct Checker<'a> {
     text: &'a str,
@@ -148,10 +156,8 @@ impl Checker<'_> {
 
     fn node(&mut self, raw: &RawNode) -> Option<Node> {
         let name = raw.name.get_ref();
-        let valid = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
-        if name.is_empty() || name.len() > 63 || !name.chars().all(valid) {
-            let message = "a name has 1 to 63 lowercase letters, digits or dashes";
-            self.problem(raw.name.span(), message);
+        if !is_name(name) {
+            self.problem(raw.name.span(), NAME_RULE);
         }
         let ip = self.parse::<Ipv4Addr>(&raw.ip, "an IPv4 address");
         if let Some(ip) = ip {

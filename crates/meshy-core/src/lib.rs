@@ -7,6 +7,7 @@
 pub mod config;
 pub mod control;
 pub mod engine;
+pub mod hub;
 pub mod keys;
 pub mod os;
 pub mod status;

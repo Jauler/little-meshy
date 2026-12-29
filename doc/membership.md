@@ -1,6 +1,6 @@
 # Membership and discovery
 
-Status: **our own server, being planned.** Nord's relays probe every 15 s, which keeps a
+Status: **our own server, being built**, see [hub.md](hub.md). Nord's relays probe every 15 s, which keeps a
 phone's modem on, see [battery.md](battery.md). For now every node reads the same
 hand-written `network.toml`. Everything
 about Nord's API below comes from client code (`clis/tcli/src/nord.rs`) and libtelio's test

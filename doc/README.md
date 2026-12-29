@@ -9,6 +9,7 @@ same change if it stops being true.
 | [architecture.md](architecture.md) | **Any code**: the three layers and what belongs in each |
 | [libtelio.md](libtelio.md) | Anything in the libtelio fork, or how `meshy-core` calls it |
 | [membership.md](membership.md) | How nodes join and learn about each other, Nord's API, permissions |
+| [hub.md](hub.md) | `meshy-hub`: its API, joining, and the setup around it |
 | [lan-routing.md](lan-routing.md) | Access to LANs behind nodes, routes, exit nodes |
 | [battery.md](battery.md) | Keepalives, relay settings, or anything that sends packets while idle |
 | [stun.md](stun.md) | Direct connections through NAT, and the server they need |

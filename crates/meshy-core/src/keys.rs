@@ -3,7 +3,10 @@
 use std::fmt;
 use std::str::FromStr;
 
-use base64::{engine::general_purpose::STANDARD, Engine};
+use base64::{
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+    Engine,
+};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -26,6 +29,16 @@ pub struct PublicKey([u8; LEN]);
 impl PublicKey {
     pub fn as_bytes(&self) -> &[u8; LEN] {
         &self.0
+    }
+
+    /// For URLs, where the usual form doesn't work because it can contain a slash
+    pub fn to_url(&self) -> String {
+        URL_SAFE_NO_PAD.encode(self.0)
+    }
+
+    pub fn from_url(text: &str) -> Result<Self, InvalidKey> {
+        let bytes = URL_SAFE_NO_PAD.decode(text).map_err(|_| InvalidKey)?;
+        bytes.try_into().map(Self).map_err(|_| InvalidKey)
     }
 }
 
@@ -88,6 +101,16 @@ impl SecretKey {
         &self.0
     }
 
+    /// A value that only the owners of the two private keys can calculate. `None` for a
+    /// weak public key, which gives a value that anyone knows.
+    pub fn agree(&self, other: &PublicKey) -> Option<Zeroizing<[u8; LEN]>> {
+        let secret = x25519_dalek::StaticSecret::from(*self.0);
+        let shared = secret.diffie_hellman(&x25519_dalek::PublicKey::from(other.0));
+        shared
+            .was_contributory()
+            .then(|| Zeroizing::new(shared.to_bytes()))
+    }
+
     /// The text form, for the key file only. Never log it.
     pub fn reveal(&self) -> Zeroizing<String> {
         Zeroizing::new(STANDARD.encode(*self.0))
@@ -142,6 +165,29 @@ mod tests {
             SecretKey::generate().unwrap(),
             SecretKey::generate().unwrap()
         );
+    }
+
+    #[test]
+    fn both_sides_agree_on_a_value() {
+        // Bob, and the value they share, from the same section
+        let bob = "XasIfmJKikt54X+Lg4AO5m87sSkmGLb9HC+LJ/+I4Os=";
+        let bob: SecretKey = bob.parse().unwrap();
+        let alice: SecretKey = SECRET.parse().unwrap();
+        let shared = alice.agree(&bob.public()).unwrap();
+        assert_eq!(shared[..4], [0x4a, 0x5d, 0x9d, 0x5b]);
+        assert_eq!(bob.agree(&alice.public()).unwrap(), shared);
+        assert_eq!(alice.agree(&PublicKey([0; LEN])), None);
+    }
+
+    #[test]
+    fn keys_fit_in_urls() {
+        let key = PublicKey([0xff; LEN]);
+        assert!(key.to_string().contains('/'));
+        assert!(!key.to_url().contains(['/', '+', '=']));
+        assert_eq!(PublicKey::from_url(&key.to_url()), Ok(key));
+        for bad in ["", "abcd", &key.to_string()] {
+            assert_eq!(PublicKey::from_url(bad), Err(InvalidKey));
+        }
     }
 
     #[test]

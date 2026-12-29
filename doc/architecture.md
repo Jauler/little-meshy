@@ -7,10 +7,11 @@ file reach each other's mesh IPs. Services and capabilities below are decided, n
 
 | Crate | What it is |
 |---|---|
-| `meshy-core` | Network file, keys, the engine. Knows libtelio and the OS only as traits |
+| `meshy-core` | Network file, keys, the engine, what is said to the hub. Knows libtelio and the OS only as traits |
 | `meshy-telio` | Implements core's `Transport` with libtelio. Only translates |
 | `meshyd` | Linux layer, daemon `meshyd` and command line tool `meshy` |
 | `meshy-android` | What the Kotlin app in `android/` calls, through UniFFI |
+| `meshy-hub` | Runs on a public server and keeps the members, see [hub.md](hub.md) |
 
 `meshy-telio` is separate so that core builds and tests without libtelio, and needs no
 exception from full coverage.
