@@ -33,12 +33,19 @@ cov() {
     in_container linux cargo llvm-cov --locked -p meshy-core --lib --show-missing-lines --fail-uncovered-lines 0
 }
 
+# The tests of the Linux layer change interfaces and routes. unshare gives them a network
+# of their own and root rights in it, which Docker's system call filter would forbid.
+tests() {
+    DOCKER_ARGS="${DOCKER_ARGS:-} --security-opt seccomp=unconfined" \
+        in_container linux unshare -rn cargo test --locked "$@"
+}
+
 cmd=${1:-help}; [ $# -gt 0 ] && shift
 case $cmd in
-    test) in_container linux cargo test --locked "$@" ;;
+    test) tests "$@" ;;
     cov) cov ;;
     lint) fmt; clippy ;;
-    check) fmt; clippy; in_container linux cargo test --locked --workspace; cov ;;
+    check) fmt; clippy; tests --workspace; cov ;;
     android) in_container android android/build.sh "$@" ;;
     run) in_container linux "$@" ;;
     run-android) in_container android "$@" ;;
