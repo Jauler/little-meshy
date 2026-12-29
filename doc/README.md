@@ -11,6 +11,7 @@ same change if it stops being true.
 | [membership.md](membership.md) | How nodes join and learn about each other, Nord's API, permissions |
 | [lan-routing.md](lan-routing.md) | Access to LANs behind nodes, routes, exit nodes |
 | [battery.md](battery.md) | Keepalives, relay settings, or anything that sends packets while idle |
+| [stun.md](stun.md) | Direct connections through NAT, and the server they need |
 | [testing.md](testing.md) | **Any code**: which level to test at, and how to run Linux, Android and Windows |
 | [ci.md](ci.md) | GitHub workflows, releases, versions, signing, the Debian package |
 | [logging.md](logging.md) | **Any code**: what to log, so a debug log explains what the code did and why |

@@ -42,9 +42,10 @@ On the `meshy` branch. All could go upstream.
 | Look for endpoints as soon as WireGuard has a port | Direct connections took 25 s longer |
 | Make client TCP keepalive to DERP configurable | Battery, see [battery.md](battery.md). Off unless set |
 | Connect directly only to peers with enough traffic | Battery, same. Off unless set |
+| Send all STUN requests through WireGuard | See [stun.md](stun.md). Off unless `stun_ping_port` is set |
 
 Its unit tests for changed crates: `./dev run` with `cargo test -p telio-core -p telio-task
---lib` inside `libtelio/`.
+-p telio-traversal -p telio-model --lib` inside `libtelio/`.
 
 ## Where things are
 

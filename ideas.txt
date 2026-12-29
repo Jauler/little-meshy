@@ -1,6 +1,6 @@
 Things to maybe do. One per line, newest at the bottom. Delete when done or dropped.
 
-- Decide on discovery: Nord's API or a public bootstrap node (doc/membership.md)
+- Own server for members, relay and STUN (doc/membership.md, doc/stun.md)
 - Install meshyd on a real machine with the Debian package
 - LAN routing in meshy-core and meshyd (doc/lan-routing.md)
 - Overview page of the network, served locally by any node

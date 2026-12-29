@@ -72,8 +72,8 @@ the others:
 | `endpoint_interval_secs: 120` | STUN polls this often while a connected peer is relayed | Finding a new endpoint can take longer. Above 120, starting meshnet fails (read in code) |
 
 - Don't use `enable_battery_saving_defaults`: it keeps direct peers at 10 s.
-- Upstream `derper` has no WG-STUN, which libtelio needs to connect directly through
-  NAT. With it, add `"providers": ["local"]` to `direct`, as we did in the lab.
+- `derper` can't answer libtelio's STUN requests, which direct connections through NAT
+  need, see [stun.md](stun.md). Without another server for them, add `"providers": ["local"]` to `direct`, as we did in the lab.
 - Call `notify_network_change` when the network changes. With these long intervals
   nothing else notices it soon.
 

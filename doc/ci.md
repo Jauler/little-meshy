@@ -1,6 +1,7 @@
 # CI and releases
 
-Status: written and checked locally, not yet run on GitHub. See `.github/workflows/ci.yml`.
+Status: all jobs pass on GitHub, except `release`, which hasn't run yet. Its signing step was
+tried locally with a throwaway key. See `.github/workflows/ci.yml`.
 
 It runs for every pushed branch and version tag, and by hand. Not for pull requests: work
 here doesn't go through them, and every push would run twice. Every job only calls `./dev`,
@@ -18,8 +19,9 @@ so a failure can be repeated on a development machine.
 ## Decisions
 
 - **`ubuntu-24.04`, not `ubuntu-latest`.** Containers use the runner's kernel, and its
-  package has the `wireguard` module (looked up). Containers can't load it themselves, so
+  package has the `wireguard` module (tested). Containers can't load it themselves, so
   the `network` action does. That action also lifts Ubuntu's limit on what `unshare` may do.
+  Its steps have time limits, because it once hung for 48 minutes, probably in `apt`.
 - **The build cache is a folder behind the volume `meshy-build-cache`**, because GitHub's
   cache can only save folders. Only `main` saves it: other branches can read those caches,
   but not each other's, and all share one size limit.
