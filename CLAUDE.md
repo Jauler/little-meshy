@@ -16,3 +16,8 @@ doc wrong, or involves a decision worth keeping, update `doc/` in the same chang
   anything that can live in our own crates should.
 - Commit inside `libtelio/` first, then commit the submodule update here separately.
 - `libfirewall` is not used, so libtelio's `allow_*` peer flags enforce nothing.
+
+## Tracking
+
+`ideas.txt` and `bugs.txt` are the project tracker, one item per line. Add bugs you
+find but don't fix, and delete an item in the same change that finishes it.

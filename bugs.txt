@@ -1,0 +1,6 @@
+Known bugs. One per line, newest at the bottom. Delete when fixed.
+Say where it is and how it was found (seen, or only read in code).
+
+- libtelio: one invalid entry in routed_subnets skips the whole peer, with only a log warning (read in code)
+- libtelio: an exit node claiming exactly the same subnet as another peer blocks all peer updates until resolved (read in code)
+- libtelio: "cargo test -p telio-relay" alone doesn't compile in v8.1.3, works together with telio-core (seen, upstream)
