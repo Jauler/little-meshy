@@ -17,3 +17,4 @@ Things to maybe do. One per line, newest at the bottom. Delete when done or drop
 - Hub: traffic and paths reported by devices, for the web page (doc/hub.md)
 - Remember the last endpoints of each peer and try them right after a start. Addresses in a LAN rarely change, so devices there could connect sooner, also while the hub is down
 - Endpoint provider that finds peers in the LAN by mDNS or something similar, so that members near each other can connect without the hub
+- Automatic start on Android after a reboot: support always-on VPN, which is turned off in the manifest (SUPPORTS_ALWAYS_ON)
