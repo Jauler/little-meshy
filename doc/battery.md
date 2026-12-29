@@ -39,6 +39,41 @@ What sends while idle:
 - **The relay connection:** TCP keepalives from both ends, and the relay's own messages.
 - **STUN:** every 25 s while any connected peer is relayed.
 
+## Recommended config
+
+libtelio features for **every** node, not only phones, since each node's keepalives wake
+the others:
+
+```json
+{
+  "nurse": null,
+  "wireguard": {
+    "persistent_keepalive": {"vpn": null, "proxying": null, "stun": null, "direct": 100}
+  },
+  "derp": {"tcp_keepalive": 600, "derp_keepalive": 600, "enable_polling": false},
+  "direct": {"endpoint_interval_secs": 120}
+}
+```
+
+| Setting | Why | Consequence |
+|---|---|---|
+| `nurse: null` | Its measurements ping peers. It is on by default in JSON | None for us |
+| `proxying: null` | The relay connection needs no WireGuard keepalives. Also stops the retries to offline peers | An idle peer is reported as `connecting` after 3 minutes. Don't show that as offline |
+| `stun`, `vpn: null` | The same, for the STUN peer and VPN servers | Behind NAT, a VPN server can't send us anything new after a quiet period, until we send first |
+| `direct: 100` | Every direct peer costs wakeups | A dead direct path is noticed after 300 s, three times the value. Some carriers may drop the path sooner than 100 s (not tested) |
+| `tcp_keepalive: 600` | See below | An idle dead relay connection is noticed after about 10 minutes |
+| `derp_keepalive: 600` | Asks the relay to send less often | The relays we tested ignore it |
+| `enable_polling: false` | It only turns off `proxying` keepalives, which are off already | None |
+| `endpoint_interval_secs: 120` | STUN polls this often while a connected peer is relayed | Finding a new endpoint can take longer. Above 120, starting meshnet fails (read in code) |
+
+- Don't use `enable_battery_saving_defaults`: it keeps direct peers at 10 s.
+- Upstream `derper` has no WG-STUN, which libtelio needs to connect directly through
+  NAT. With it, add `"providers": ["local"]` to `direct`, as we did in the lab.
+- Call `notify_network_change` when the network changes. With these long intervals
+  nothing else notices it soon.
+- `direct` is the main cost left, and a compromise. Closing idle direct paths would
+  allow a short value again.
+
 ## Relay TCP keepalive
 
 Decision: `derp.tcp_keepalive` sets our side of the connection as well as the value
