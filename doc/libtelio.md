@@ -40,13 +40,15 @@ On the `meshy` branch. All could go upstream.
 | Allow routing subnets through multiple peers | See [lan-routing.md](lan-routing.md) |
 | Log task start and stop instead of printing it | Printing panics when stdout is closed |
 | Look for endpoints as soon as WireGuard has a port | Direct connections took 25 s longer |
+| Keep packets until WireGuard's port is known | The first handshake after a start got lost, see [past_bugs](past_bugs/nodes-without-a-session.md) |
+| Take port 0 of kernel WireGuard as no port | Same |
 | Make client TCP keepalive to DERP configurable | Battery, see [battery.md](battery.md). Off unless set |
 | Connect directly only to peers with enough traffic | Battery, same. Off unless set |
 | Tell the bytes exchanged with each peer | For the hub's web page, see [hub.md](hub.md#traffic-and-paths). Only adds `Device::peer_traffic` |
 | Send all STUN requests through WireGuard | See [stun.md](stun.md). Off unless `stun_ping_port` is set |
 
 Its unit tests for changed crates: `./dev run` with `cargo test -p telio-core -p telio-task
--p telio-traversal -p telio-model --lib` inside `libtelio/`.
+-p telio-traversal -p telio-model -p telio-proxy -p telio-wg --lib` inside `libtelio/`.
 
 ## Where things are
 
