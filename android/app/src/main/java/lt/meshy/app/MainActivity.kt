@@ -169,6 +169,8 @@ class MainActivity : Activity() {
         val message = try {
             val text = contentResolver.openInputStream(file)?.use { it.reader().readText() }
             val member = store.import(text.orEmpty())
+            name.setText(member.name)
+            ip.setText(member.ip)
             if (MeshVpnService.isRunning) MeshVpnService.start(this)
             "Imported. This device is ${member.name}, ${member.ip}."
         } catch (e: MeshException.Failed) {
