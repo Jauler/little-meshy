@@ -1,9 +1,10 @@
-//! `meshy-hub`: hands out the network to its members. Runs on a public server, behind
+//! `meshy-hub`: hands out the network to its members, and relays between them. Runs on a public server, behind
 //! nginx. See `doc/hub.md`.
 
 mod api;
 mod client;
 mod files;
+mod relay;
 mod store;
 
 use std::io::{self, ErrorKind};
@@ -14,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::http::Method;
+use axum::serve::ListenerExt;
 use clap::{Parser, Subcommand};
 use meshy_core::Cause;
 use serde::de::DeserializeOwned;
@@ -24,6 +26,7 @@ use tracing_subscriber::EnvFilter;
 
 use api::{CreatedInvite, Hub, MemberInfo, NewInvite};
 use files::Settings;
+use relay::Relay;
 use store::{OpenInvite, Store, Time};
 
 /// Hands out the little-meshy network to its members
@@ -118,24 +121,26 @@ async fn run(socket: &Path, config: &Path, state: &Path, log: Option<String>) ->
         }
         None => files::create_key(&key_file)?,
     };
-    let bind = |address| async move {
-        let listener = TcpListener::bind(address).await;
-        listener.map_err(|e| format!("can't listen on {address}: {e}"))
-    };
-    let devices = bind(settings.listen).await?;
-    let relay = bind(settings.relay_listen).await?;
+    let devices = TcpListener::bind(settings.listen).await;
+    let devices = devices.map_err(|e| format!("can't listen on {}: {e}", settings.listen))?;
+    let devices = devices.tap_io(|stream| {
+        // Relayed packets shouldn't wait for more to come
+        if let Err(error) = stream.set_nodelay(true) {
+            debug!(%error, "can't turn off delays");
+        }
+    });
     info!(
         url = settings.url,
         key = %key.public(),
         members = store.members().count(),
-        devices = %settings.listen,
-        relay = %settings.relay_listen,
+        listen = %settings.listen,
         "the hub is running"
     );
     let hub = Arc::new(Hub {
         key,
+        relay_address: settings.relay(),
+        relay: Relay::default(),
         url: settings.url,
-        relays: settings.relays,
         invite_lifetime: Time::from(settings.invite_hours) * 3600,
         store: Mutex::new(store),
         now,
@@ -146,7 +151,6 @@ async fn run(socket: &Path, config: &Path, state: &Path, log: Option<String>) ->
     let result = tokio::select! {
         r = async { axum::serve(devices, api::devices(hub.clone())).await } => r,
         r = async { axum::serve(admin, api::admin(hub.clone())).await } => r,
-        r = async { axum::serve(relay, api::relay(hub.clone())).await } => r,
         _ = terminate.recv() => Ok(()),
         _ = interrupt.recv() => Ok(()),
     };
@@ -248,6 +252,7 @@ fn table(members: &[MemberInfo], invites: &[OpenInvite], now: Time) -> String {
     let mut text = String::new();
     for member in members {
         let seen = match member.last_seen {
+            _ if member.on_relay => "connected to the relay".into(),
             Some(time) => format!("seen {} ago", duration(now.saturating_sub(time))),
             None => "not seen since the hub started".into(),
         };
@@ -281,20 +286,26 @@ mod tests {
             key: [n; 32].into(),
             joined_at: 0,
             last_seen,
+            on_relay: n == 3,
         };
         let invite = OpenInvite {
             id: "x".into(),
             name: "nas".into(),
-            ip: [100, 64, 1, 3].into(),
+            ip: [100, 64, 1, 4].into(),
             expires_at: 10_000,
         };
-        let members = [member("phone", 1, Some(700)), member("laptop", 2, None)];
+        let members = [
+            member("phone", 1, Some(700)),
+            member("laptop", 2, None),
+            member("tv", 3, Some(700)),
+        ];
         let text = table(&members, &[invite], 1000);
         let lines: Vec<_> = text.lines().collect();
         assert!(lines[0].starts_with("phone   100.64.1.1       AQEB"));
         assert!(lines[0].ends_with("seen 5 min ago"));
         assert!(lines[1].ends_with("not seen since the hub started"));
-        assert_eq!(lines[2], "nas     100.64.1.3       invited, 2 h left");
+        assert!(lines[2].ends_with("connected to the relay"));
+        assert_eq!(lines[3], "nas     100.64.1.4       invited, 2 h left");
         assert!(table(&[], &[], 0).contains("meshy-hub invite"));
     }
 
@@ -337,7 +348,13 @@ mod tests {
         let hub = Arc::new(Hub {
             key: meshy_core::keys::SecretKey::generate().unwrap(),
             url: "https://mesh.example.com".into(),
-            relays: vec![],
+            relay_address: meshy_core::config::Relay {
+                host: "mesh.example.com".into(),
+                ip: [192, 0, 2, 1].into(),
+                port: 443,
+                tls: true,
+            },
+            relay: Relay::default(),
             invite_lifetime: 3600,
             store: Mutex::new(Store::open(&folder.0.join("state.json")).unwrap()),
             now,

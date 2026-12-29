@@ -12,4 +12,4 @@ Say where it is and how it was found (seen, or only read in code).
 - libtelio: `enable_battery_saving_defaults` keeps direct peers at 10 s and STUN polling at 25 s, so an LTE modem never sleeps with a direct peer (10 s seen in lab, STUN read in code)
 - libtelio: debug builds write the private key to the debug log with every WireGuard request ("UAPI request"), release builds hide it (seen in lab)
 - libtelio: one lost STUN packet delays the next attempt by endpoint_interval_secs, so by 2 minutes with our battery settings (read in code)
-- libtelio: right after switching to a direct path between two kernel nodes, pings can be lost or up to 3 s late when there was no traffic before (seen in lab, not always)
+- libtelio: the first pings after connecting two kernel nodes can be up to 1 s late through a relay (with derper and with our hub), and lost or up to 3 s late after switching to a direct path (seen in lab, not always)

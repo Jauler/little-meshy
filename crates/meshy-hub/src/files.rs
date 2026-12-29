@@ -2,10 +2,11 @@
 
 use std::fs;
 use std::io::{ErrorKind, Write};
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 
+use axum::http::Uri;
 use meshy_core::config::Relay;
 use meshy_core::keys::SecretKey;
 use serde::Deserialize;
@@ -26,12 +27,11 @@ impl FileError {
 pub struct Settings {
     /// Where devices reach the hub. Becomes part of every invite.
     pub url: String,
+    /// Of this server. Devices use it to reach the relay when name lookups don't work.
+    pub public_ip: Ipv4Addr,
     /// The API for devices. nginx passes requests on to it.
     #[serde(default = "listen")]
     pub listen: SocketAddr,
-    /// Where `derper` asks who may use the relay. Must not be reachable from outside.
-    #[serde(default = "relay_listen")]
-    pub relay_listen: SocketAddr,
     /// How long an invite can be used
     #[serde(default = "invite_hours")]
     pub invite_hours: u32,
@@ -41,16 +41,10 @@ pub struct Settings {
     /// Like `RUST_LOG`
     #[serde(default = "log")]
     pub log: String,
-    #[serde(default, rename = "relay")]
-    pub relays: Vec<Relay>,
 }
 
 fn listen() -> SocketAddr {
     ([127, 0, 0, 1], 8080).into()
-}
-
-fn relay_listen() -> SocketAddr {
-    ([127, 0, 0, 1], 8081).into()
 }
 
 fn invite_hours() -> u32 {
@@ -74,26 +68,32 @@ impl Settings {
     }
 
     fn check(&self) -> Result<(), &'static str> {
-        if !self.url.starts_with("https://") {
-            if !self.url.starts_with("http://") {
-                return Err("url: it has to start with https://");
-            }
-            if !self.allow_http {
-                return Err(
-                    "url: without https, others can read invites. Only tests should set allow_http",
-                );
-            }
+        let url: Uri = self.url.parse().map_err(|_| "url: this isn't a URL")?;
+        match url.scheme_str() {
+            Some("https") => {}
+            Some("http") if self.allow_http => {}
+            _ => return Err("url: it has to start with https://, or others can read invites"),
+        }
+        // The relay is always at /derp
+        if url.path() != "/" || url.query().is_some() || self.url.contains(['@', '#']) {
+            return Err("url: only a host and a port are possible");
         }
         if self.invite_hours == 0 {
             return Err("invite_hours: invites would be over at once");
         }
-        if self.relays.is_empty() {
-            return Err("there is no relay, add a [[relay]]");
-        }
-        if self.relays.iter().any(|r| r.host.is_empty() || r.port == 0) {
-            return Err("a relay needs a host and a port");
-        }
         Ok(())
+    }
+
+    /// Where members find the relay. It's part of the hub, so that follows from the URL.
+    pub fn relay(&self) -> Relay {
+        let url: Uri = self.url.parse().unwrap_or_default();
+        let tls = url.scheme_str() == Some("https");
+        Relay {
+            host: url.host().unwrap_or_default().to_owned(),
+            ip: self.public_ip,
+            port: url.port_u16().unwrap_or(if tls { 443 } else { 80 }),
+            tls,
+        }
     }
 }
 
@@ -165,7 +165,7 @@ pub mod tests {
         }
     }
 
-    const RELAY: &str = "[[relay]]\nhost = \"r\"\nip = \"192.0.2.1\"\nport = 443\ntls = true\n";
+    const IP: &str = "public_ip = \"192.0.2.1\"\n";
 
     fn read(text: &str) -> Result<Settings, FileError> {
         let folder = Folder::new();
@@ -175,29 +175,53 @@ pub mod tests {
     }
 
     #[test]
-    fn only_the_url_and_a_relay_are_needed() {
-        let settings = read(&format!("url = \"https://mesh.example.com/\"\n{RELAY}")).unwrap();
+    fn only_the_url_and_the_address_are_needed() {
+        let settings = read(&format!("url = \"https://mesh.example.com/\"\n{IP}")).unwrap();
         assert_eq!(settings.url, "https://mesh.example.com");
         assert!(settings.listen.ip().is_loopback());
-        assert!(settings.relay_listen.ip().is_loopback());
-        assert_eq!(settings.relays.len(), 1);
+    }
+
+    #[test]
+    fn the_relay_is_where_the_url_points() {
+        for (url, host, port, tls) in [
+            ("https://mesh.example.com", "mesh.example.com", 443, true),
+            (
+                "https://mesh.example.com:8443",
+                "mesh.example.com",
+                8443,
+                true,
+            ),
+            ("http://10.0.0.1", "10.0.0.1", 80, false),
+        ] {
+            let text = format!("url = \"{url}\"\nallow_http = true\n{IP}");
+            let relay = read(&text).unwrap().relay();
+            assert_eq!((relay.host.as_str(), relay.port), (host, port));
+            assert_eq!((relay.ip, relay.tls), ([192, 0, 2, 1].into(), tls));
+        }
     }
 
     #[test]
     fn bad_settings_are_refused() {
-        let http = "url = \"http://mesh.example.com\"\n";
+        for url in [
+            "",
+            "https://",
+            "mesh.example.com",
+            "http://mesh.example.com",
+            "https://mesh.example.com/hub",
+            "https://mesh.example.com?a",
+            "https://user@mesh.example.com",
+        ] {
+            assert!(read(&format!("url = \"{url}\"\n{IP}")).is_err(), "{url}");
+        }
+        let url = "url = \"https://a\"\n";
         for bad in [
-            RELAY.to_owned(),
-            "url = \"https://a\"\n".to_owned(),
-            format!("url = \"mesh.example.com\"\n{RELAY}"),
-            format!("{http}{RELAY}"),
-            format!("url = \"https://a\"\ninvite_hours = 0\n{RELAY}"),
-            format!("url = \"https://a\"\ncolour = 1\n{RELAY}"),
-            format!("url = \"https://a\"\n{}", RELAY.replace("443", "0")),
+            IP.to_owned(),
+            url.to_owned(),
+            format!("{url}{IP}invite_hours = 0\n"),
+            format!("{url}{IP}colour = 1\n"),
         ] {
             assert!(read(&bad).is_err(), "{bad}");
         }
-        assert!(read(&format!("{http}allow_http = true\n{RELAY}")).is_ok());
     }
 
     #[test]

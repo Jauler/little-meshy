@@ -1,16 +1,16 @@
-//! The three HTTP interfaces, each on a socket of its own:
+//! The two HTTP interfaces, each on a socket of its own:
 //!
 //! - [`devices`]: for members and devices that join, public through nginx.
-//!   See [`meshy_core::hub`] for what is said.
+//!   See [`meshy_core::hub`] for what is said. Relay connections start here too.
 //! - [`admin`]: for `meshy-hub invite`, `list` and `remove`, on a local socket.
-//! - [`relay`]: for `derper`, which asks here who may connect.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, Request, State};
 use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
-use axum::http::header::{LOCATION, WWW_AUTHENTICATE};
+use axum::http::header::{CONNECTION, LOCATION, UPGRADE, WWW_AUTHENTICATE};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
@@ -18,13 +18,16 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use meshy_core::config::{Node, Relay};
+use hyper::upgrade::OnUpgrade;
+use hyper_util::rt::TokioIo;
+use meshy_core::config::{self, Node};
 use meshy_core::hub::{authenticate, Invite, InviteSecret, Join, Problem};
 use meshy_core::keys::{PublicKey, SecretKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tracing::{debug, error, info};
 
+use crate::relay::{End, Relay};
 use crate::store::{OpenInvite, Refused, Store, Time};
 
 /// No request comes close to this size
@@ -33,7 +36,9 @@ const MAX_REQUEST: usize = 4096;
 pub struct Hub {
     pub key: SecretKey,
     pub url: String,
-    pub relays: Vec<Relay>,
+    /// Where members find the relay
+    pub relay_address: config::Relay,
+    pub relay: Relay,
     /// In seconds
     pub invite_lifetime: Time,
     pub store: Mutex<Store>,
@@ -59,6 +64,8 @@ pub struct MemberInfo {
     pub joined_at: Time,
     /// `None` if it didn't ask for anything since the hub started
     pub last_seen: Option<Time>,
+    /// Connected to the relay at this moment
+    pub on_relay: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -165,7 +172,7 @@ fn read_key(text: &str) -> Result<PublicKey, Failure> {
     PublicKey::from_url(text).map_err(|e| Failure::new(StatusCode::BAD_REQUEST, e))
 }
 
-/// Everything all three have in common
+/// Everything both have in common
 fn finish(router: Router<Arc<Hub>>, interface: &'static str, hub: Arc<Hub>) -> Router {
     async fn missing() -> Failure {
         Failure::new(StatusCode::NOT_FOUND, "there is nothing here")
@@ -193,7 +200,9 @@ pub fn devices(hub: Arc<Hub>) -> Router {
     let router = Router::new()
         .route("/v1/members", post(join))
         .route("/v1/members/{key}", delete(leave))
-        .route("/v1/network", get(network));
+        .route("/v1/network", get(network))
+        // libtelio always uses this path
+        .route("/derp", get(connect_relay));
     finish(router, "devices", hub)
 }
 
@@ -228,6 +237,7 @@ async fn leave(
         return Err(Failure::new(StatusCode::FORBIDDEN, detail));
     }
     let member = hub.store().remove(&caller)?;
+    hub.relay.disconnect(&caller);
     info!(name = member.name, key = %member.key, "left");
     Ok(StatusCode::NO_CONTENT)
 }
@@ -237,7 +247,7 @@ async fn network(
     Caller(caller): Caller,
     headers: HeaderMap,
 ) -> Result<Response, Failure> {
-    let network = hub.store().network(&hub.relays);
+    let network = hub.store().network(&hub.relay_address);
     // It was a member a moment ago
     let mesh = network.mesh_for(&caller);
     let mesh = mesh.map_err(|_| Failure::unauthorized())?;
@@ -283,12 +293,14 @@ async fn list_members(State(hub): Shared) -> Json<Vec<MemberInfo>> {
         key: member.key,
         joined_at: member.joined_at,
         last_seen,
+        on_relay: hub.relay.is_connected(&member.key),
     });
     Json(members.collect())
 }
 
 async fn remove_member(State(hub): Shared, Path(key): Path<String>) -> Result<StatusCode, Failure> {
     let member = hub.store().remove(&read_key(&key)?)?;
+    hub.relay.disconnect(&member.key);
     info!(name = member.name, key = %member.key, "removed");
     Ok(StatusCode::NO_CONTENT)
 }
@@ -325,52 +337,50 @@ async fn cancel_invite(State(hub): Shared, Path(id): Path<String>) -> Result<Sta
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `DERPAdmitClientRequest` of Tailscale's `derper`
-#[derive(Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct Admission {
-    node_public: String,
+/// Becomes a connection to the [`relay`](crate::relay)
+async fn connect_relay(State(hub): Shared, mut request: Request) -> Result<Response, Failure> {
+    // hyper only adds it if the client asks for an upgrade
+    let upgrade = request.extensions_mut().remove::<OnUpgrade>();
+    let kind = request.headers().get(UPGRADE).cloned();
+    let (Some(upgrade), Some(kind)) = (upgrade, kind) else {
+        let detail = "this is only for connections to the relay";
+        return Err(Failure::new(StatusCode::BAD_REQUEST, detail));
+    };
+    let keepalive = relay_keepalive(request.headers());
+    tokio::spawn(async move {
+        let stream = match upgrade.await {
+            Ok(upgraded) => TokioIo::new(upgraded),
+            Err(error) => return debug!(%error, "gone before the relay connection was open"),
+        };
+        let is_member = |key: &PublicKey| {
+            let mut store = hub.store();
+            let is_member = store.is_member(key);
+            if is_member {
+                store.seen(*key, (hub.now)());
+            }
+            is_member
+        };
+        match hub.relay.serve(stream, keepalive, is_member).await {
+            Err(End::NotMember(key)) => {
+                info!(%key, "kept someone who isn't a member off the relay")
+            }
+            Err(end) => debug!(%end, "a client didn't get as far as using the relay"),
+            Ok(_) => {}
+        }
+    });
+    let connection = HeaderValue::from_static("Upgrade");
+    let headers = [(CONNECTION, connection), (UPGRADE, kind)];
+    Ok((StatusCode::SWITCHING_PROTOCOLS, headers).into_response())
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "PascalCase")]
-struct Admitted {
-    allow: bool,
-}
-
-pub fn relay(hub: Arc<Hub>) -> Router {
-    finish(Router::new().route("/", post(admit)), "relay", hub)
-}
-
-async fn admit(
-    State(hub): Shared,
-    // Not Json, which would depend on the content type that derper sends
-    body: axum::body::Bytes,
-) -> Result<Json<Admitted>, Failure> {
-    let bad = |e: serde_json::Error| Failure::new(StatusCode::BAD_REQUEST, e);
-    let request: Admission = serde_json::from_slice(&body).map_err(bad)?;
-    let key = node_key(&request.node_public);
-    let allow = key.is_some_and(|key| hub.store().is_member(&key));
-    if !allow {
-        info!(
-            key = request.node_public,
-            "kept someone who isn't a member off the relay"
-        );
-    }
-    Ok(Json(Admitted { allow }))
-}
-
-/// Reads Tailscale's form of a public key, `nodekey:` and 64 hex digits
-fn node_key(text: &str) -> Option<PublicKey> {
-    let hex = text.strip_prefix("nodekey:")?;
-    if hex.len() != 64 || !hex.is_ascii() {
-        return None;
-    }
-    let mut key = [0; 32];
-    for (n, byte) in key.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(hex.get(2 * n..2 * n + 2)?, 16).ok()?;
-    }
-    Some(key.into())
+/// How often the relay may wake the device up when nothing happens. libtelio says it with
+/// `Keep-Alive: tcp=15, derp=60`, where the first part is about TCP and not up to us.
+fn relay_keepalive(headers: &HeaderMap) -> Duration {
+    let header = headers.get("keep-alive").and_then(|h| h.to_str().ok());
+    let mut parts = header.unwrap_or_default().split(',');
+    let seconds = parts.find_map(|p| p.trim().strip_prefix("derp=")?.parse().ok());
+    // nginx has to wait longer than the maximum, see doc/hub.md
+    Duration::from_secs(seconds.unwrap_or(60).clamp(15, 1800))
 }
 
 #[cfg(test)]

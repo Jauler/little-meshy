@@ -67,7 +67,7 @@ the others:
 | `on_demand` | Only peers with traffic get a direct path, see [below](#direct-paths-on-demand) | Slow traffic stays on the relay |
 | `direct: 25` | Only busy peers pay for it, so it can be short | A dead direct path is noticed after 75 s, three times the value |
 | `tcp_keepalive: 600` | See below | An idle dead relay connection is noticed after about 10 minutes |
-| `derp_keepalive: 600` | Asks the relay to send less often | The relays we tested ignore it |
+| `derp_keepalive: 600` | Asks the relay to send less often | [Our hub](hub.md) follows it, `derper` and Nord's don't |
 | `enable_polling: false` | It only turns off `proxying` keepalives, which are off already | None |
 | `endpoint_interval_secs: 120` | STUN polls this often while a connected peer is relayed | Finding a new endpoint can take longer. Above 120, starting meshnet fails (read in code) |
 
@@ -174,3 +174,7 @@ The server decides about its own side. `nordderper` 1.0.8 ignored the request an
 every 15 s. Upstream `derper` 1.106.8 also ignores it, but defaults to 10 minutes
 (`-tcp-keepalive-time`), and sends its own message about every 60 s. Not known: what
 Nord's current relays do.
+
+[Our hub](hub.md) sends no TCP probes, and its own message only as often as
+`derp_keepalive` says. An idle node behind it got no packet in 62 s, so the 16% above should
+get lower. Not measured yet over a longer time.

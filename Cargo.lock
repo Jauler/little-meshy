@@ -2043,6 +2043,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "clap",
+ "crypto_box",
  "http-body-util",
  "hyper",
  "hyper-util",

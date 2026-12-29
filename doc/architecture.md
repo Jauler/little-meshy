@@ -11,7 +11,7 @@ file reach each other's mesh IPs. Services and capabilities below are decided, n
 | `meshy-telio` | Implements core's `Transport` with libtelio. Only translates |
 | `meshyd` | Linux layer, daemon `meshyd` and command line tool `meshy` |
 | `meshy-android` | What the Kotlin app in `android/` calls, through UniFFI |
-| `meshy-hub` | Runs on a public server and keeps the members, see [hub.md](hub.md) |
+| `meshy-hub` | Runs on a public server, keeps the members and relays between them, see [hub.md](hub.md) |
 
 `meshy-telio` is separate so that core builds and tests without libtelio, and needs no
 exception from full coverage.

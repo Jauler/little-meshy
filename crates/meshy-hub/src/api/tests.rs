@@ -1,11 +1,15 @@
 use super::*;
 use crate::files::tests::Folder;
+use crate::relay::tests::Device;
 use axum::body::{to_bytes, Body};
 use axum::http::Method;
 use meshy_core::config::Mesh;
 use meshy_core::hub::authorization;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicU32, Ordering};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{UnixListener, UnixStream};
 use tower::ServiceExt;
 
 const URL: &str = "https://mesh.example.com";
@@ -68,7 +72,7 @@ async fn send(
 impl TestHub {
     fn new() -> Self {
         let folder = Folder::new();
-        let relay = Relay {
+        let relay_address = config::Relay {
             host: "mesh.example.com".into(),
             ip: [192, 0, 2, 1].into(),
             port: 443,
@@ -77,7 +81,8 @@ impl TestHub {
         let hub = Arc::new(Hub {
             key: SecretKey::generate().unwrap(),
             url: URL.into(),
-            relays: vec![relay],
+            relay_address,
+            relay: Relay::default(),
             invite_lifetime: 3600,
             store: Mutex::new(Store::open(&folder.0.join("state.json")).unwrap()),
             now: || 1000,
@@ -141,7 +146,7 @@ async fn a_device_joins_and_sees_the_network() {
     assert_eq!(mesh.node, node);
     assert_eq!(mesh.peers.len(), 1);
     assert_eq!(mesh.peers[0].key, phone.public());
-    assert_eq!(mesh.relays, test.hub.relays);
+    assert_eq!(mesh.relays, std::slice::from_ref(&test.hub.relay_address));
 }
 
 #[tokio::test]
@@ -330,28 +335,71 @@ async fn storage_problems_stay_inside() {
     assert!(answer.json::<Problem>().detail.contains("see its log"));
 }
 
+/// Asks for a relay connection through a real socket, as upgrades need that. Not TCP,
+/// because `./dev test` runs without a network.
+async fn open_relay(test: &TestHub) -> UnixStream {
+    static NUMBER: AtomicU32 = AtomicU32::new(0);
+    let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+    let path = test.folder.0.join(format!("relay{number}"));
+    let listener = UnixListener::bind(&path).unwrap();
+    let router = devices(test.hub.clone());
+    tokio::spawn(async { axum::serve(listener, router).await });
+    let mut stream = UnixStream::connect(&path).await.unwrap();
+    let request = "GET /derp HTTP/1.1\r\nHost: a\r\nConnection: Upgrade\r\n\
+        Upgrade: WebSocket\r\n\r\n";
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut answer = vec![];
+    while !answer.ends_with(b"\r\n\r\n") {
+        answer.push(stream.read_u8().await.unwrap());
+    }
+    assert!(answer.starts_with(b"HTTP/1.1 101 "));
+    stream
+}
+
 #[tokio::test]
-async fn the_relay_only_admits_members() {
+async fn members_use_the_relay_until_they_are_removed() {
     let test = TestHub::new();
     let phone = test.member("phone").await;
-    let ask = |node: String| {
-        let router = relay(test.hub.clone());
-        // Without a content type, as that must not matter
-        let body = json!({"NodePublic": node, "Source": "192.0.2.5"});
-        let request = Request::post("/").body(Body::from(body.to_string()));
-        async move {
-            let response = router.oneshot(request.unwrap()).await.unwrap();
-            let body = to_bytes(response.into_body(), 1000).await.unwrap();
-            serde_json::from_slice::<Value>(&body).unwrap()
-        }
-    };
-    let hex = |key: PublicKey| {
-        let digits = key.as_bytes().iter().map(|b| format!("{b:02x}"));
-        format!("nodekey:{}", digits.collect::<String>())
-    };
-    assert_eq!(ask(hex(phone.public())).await, json!({"Allow": true}));
-    let stranger = SecretKey::generate().unwrap().public();
-    for other in [hex(stranger), "nodekey:12".into(), "ä".repeat(36)] {
-        assert_eq!(ask(other).await, json!({"Allow": false}));
+    let laptop = test.member("laptop").await;
+    let mut at_phone = Device::connect(open_relay(&test).await, &phone).await;
+    let at_phone = at_phone.as_mut().unwrap();
+    let mut at_laptop = Device::connect(open_relay(&test).await, &laptop).await;
+    let at_laptop = at_laptop.as_mut().unwrap();
+    at_phone.send(&laptop.public(), b"hello").await;
+    let hello = (phone.public(), b"hello".to_vec());
+    assert_eq!(at_laptop.receive().await, hello);
+
+    let list = test.admin(Method::GET, "/v1/members", None).await;
+    let list: Vec<MemberInfo> = list.json();
+    assert!(list.iter().all(|m| m.on_relay && m.last_seen == Some(1000)));
+
+    test.admin(Method::DELETE, &path(&phone), None).await;
+    assert!(at_phone.is_closed().await);
+    let again = Device::connect(open_relay(&test).await, &phone).await;
+    assert!(again.is_err());
+    test.device(Method::DELETE, &path(&laptop), Some(&laptop))
+        .await;
+    assert!(at_laptop.is_closed().await);
+}
+
+#[tokio::test]
+async fn the_relay_needs_an_upgrade() {
+    let test = TestHub::new();
+    test.device(Method::GET, "/derp", None).await.failed(400);
+}
+
+#[test]
+fn devices_choose_how_often_the_relay_wakes_them() {
+    for (header, seconds) in [
+        ("tcp=15, derp=600", 600),
+        ("derp=1", 15),
+        ("derp=99999", 1800),
+        ("tcp=600", 60),
+        ("derp=x", 60),
+    ] {
+        let headers =
+            HeaderMap::from_iter([("keep-alive".parse().unwrap(), header.parse().unwrap())]);
+        assert_eq!(relay_keepalive(&headers).as_secs(), seconds, "{header}");
     }
+    assert_eq!(relay_keepalive(&HeaderMap::new()).as_secs(), 60);
 }

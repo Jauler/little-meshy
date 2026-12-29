@@ -19,7 +19,7 @@ mock unless noted, and hasn't been tried against the real API.
 | | Nord's API | A public bootstrap node of our own |
 |---|---|---|
 | Devices | 10 at most | No limit |
-| Relays | Nord's | Our own `derper` |
+| Relays | Nord's | Our own |
 | Behind different NATs | Direct paths work, Nord has STUN over WireGuard | Mostly relayed, because `derper` lacks it |
 | Own features in membership | Not possible, only between nodes | Possible |
 | To run and protect | Nothing | A public server |

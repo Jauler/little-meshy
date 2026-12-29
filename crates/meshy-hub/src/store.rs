@@ -238,7 +238,7 @@ impl Store {
         open.map(StoredInvite::open).collect()
     }
 
-    pub fn network(&self, relays: &[Relay]) -> Network {
+    pub fn network(&self, relay: &Relay) -> Network {
         let nodes = self.state.members.iter().map(|m| Node {
             name: m.name.clone(),
             ip: m.ip,
@@ -246,7 +246,7 @@ impl Store {
         });
         Network {
             nodes: nodes.collect(),
-            relays: relays.to_vec(),
+            relays: vec![relay.clone()],
         }
     }
 }

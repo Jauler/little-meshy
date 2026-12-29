@@ -1,6 +1,6 @@
 Things to maybe do. One per line, newest at the bottom. Delete when done or dropped.
 
-- Hub: joining from meshyd and the app, STUN, QR code, web page, setup for the server (doc/hub.md, doc/stun.md)
+- Hub: joining from meshyd and the app, then E2E tests against it instead of derper, STUN, QR code, web page, setup for the server (doc/hub.md, doc/stun.md)
 - Hub: a "changed" message through the mesh instead of asking every 5 minutes
 - Install meshyd on a real machine with the Debian package
 - LAN routing in meshy-core and meshyd (doc/lan-routing.md)
@@ -12,5 +12,5 @@ Things to maybe do. One per line, newest at the bottom. Delete when done or drop
 - File sharing: every device can easily send files to and receive files from the others
 - Clipboard sharing: copy on one device, paste on another with little effort
 - Terminal access to other devices with minimal friction (may depend on the platform)
-- libtelio: treat the relay connection as dead when derper's own message (about every 63 s) stops coming, so quiet nodes don't stay unreachable for 10 minutes (doc/battery.md)
-- UDP relay on the hub for when direct fails: one public port per pair of devices, forwarded as plain WireGuard, pinged only while in use. One port per device breaks replies, because WireGuard answers to the address a packet came from. derper stays for idle nodes, as NATs forget UDP sooner than TCP; measure how long carriers keep it before replacing derper
+- libtelio: treat the relay connection as dead when the relay's own message stops coming. The hub sends it every derp_keepalive seconds, so that setting would decide between battery and noticing it soon (doc/battery.md, doc/hub.md)
+- UDP relay on the hub for when direct fails: one public port per pair of devices, forwarded as plain WireGuard, pinged only while in use. One port per device breaks replies, because WireGuard answers to the address a packet came from. The TCP relay stays for idle nodes, as NATs forget UDP sooner than TCP; measure how long carriers keep it before replacing it
