@@ -1,0 +1,3 @@
+[submodule "libtelio"]
+	path = libtelio
+	url = https://github.com/NordSecurity/libtelio.git
