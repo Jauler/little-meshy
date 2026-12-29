@@ -82,7 +82,7 @@ class Node:
 class Phone(Node):
     """The Android app in an emulator. Commands run inside the emulated phone."""
 
-    APP = "lt.meshy.app"
+    APP = "lt.meshy.app.debug"
 
     def adb(self, *arguments, check=True):
         return run("docker", "exec", self.container, "adb", *arguments, check=check)
@@ -92,7 +92,7 @@ class Phone(Node):
 
     def app(self, what, **extras):
         extras = "".join(f" --es {k} {v}" for k, v in extras.items())
-        self.run(f"am start -n {self.APP}/.DebugActivity --es do {what}{extras}")
+        self.run(f"am start -n {self.APP}/lt.meshy.app.DebugActivity --es do {what}{extras}")
 
     def boot(self):
         booted = lambda: "1" in self.run("getprop sys.boot_completed", check=False).stdout

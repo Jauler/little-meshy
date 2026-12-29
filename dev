@@ -13,6 +13,8 @@ usage() {
 ./dev lint           formatting and clippy
 ./dev deb            the Debian package, in dist/
 ./dev android        native libraries, Kotlin bindings and the debug APK
+./dev android release
+                     the same for the release APK, not signed
 ./dev run <cmd>      any command in the Linux build container
 ./dev run-android    the same in the Android build container
 U

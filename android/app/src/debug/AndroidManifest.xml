@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Only in debug builds: lets tests turn the mesh on and off through adb -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application
+        android:label="little-meshy debug"
+        tools:replace="android:label">
         <activity
             android:name=".DebugActivity"
             android:exported="true"

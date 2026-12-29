@@ -6,6 +6,10 @@ plugins {
 // Written by android/build.sh: native libraries and generated Kotlin bindings
 val rust = layout.buildDirectory.dir("rust").get().asFile
 
+// The version of everything is in Cargo.toml
+val version = Regex("^version = \"(\\d+)\\.(\\d+)\\.(\\d+)\"$", RegexOption.MULTILINE)
+    .find(rootDir.resolveSibling("Cargo.toml").readText())!!.destructured.toList().map(String::toInt)
+
 android {
     namespace = "lt.meshy.app"
     compileSdk = 35
@@ -15,8 +19,17 @@ android {
         applicationId = "lt.meshy.app"
         minSdk = 28
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        // Has to grow with every release
+        versionCode = version[0] * 1_000_000 + version[1] * 1_000 + version[2]
+        versionName = version.joinToString(".")
+    }
+    // In the repository, so that a debug build from anywhere can update any other. It protects
+    // nothing: releases have a different, secret key.
+    signingConfigs["debug"].storeFile = rootDir.resolve("debug.keystore")
+    buildTypes["debug"].apply {
+        // Can be installed next to the release, as a separate node
+        applicationIdSuffix = ".debug"
+        versionNameSuffix = "-debug"
     }
     sourceSets["main"].apply {
         jniLibs.srcDir(rust.resolve("jniLibs"))
