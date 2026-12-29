@@ -1,0 +1,52 @@
+//! The boundary to the network transport, which is libtelio outside of tests.
+
+use std::future::Future;
+use std::net::SocketAddr;
+
+use crate::config::Mesh;
+use crate::keys::{PublicKey, SecretKey};
+use crate::status::Link;
+use crate::Cause;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Peer {
+    pub key: PublicKey,
+    pub link: Link,
+    pub endpoint: Option<SocketAddr>,
+}
+
+/// What the transport reports about its connections
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Links {
+    pub relay_connected: bool,
+    /// Peers that aren't listed are offline
+    pub peers: Vec<Peer>,
+}
+
+pub trait Transport: Send + 'static {
+    /// Same as the [`Os::Tunnel`](crate::os::Os::Tunnel) it's used with
+    type Tunnel: Send;
+
+    fn start(
+        &mut self,
+        key: &SecretKey,
+        tunnel: Self::Tunnel,
+    ) -> impl Future<Output = Result<(), Cause>> + Send;
+
+    /// Moves a running transport to another tunnel
+    fn replace_tunnel(
+        &mut self,
+        tunnel: Self::Tunnel,
+    ) -> impl Future<Output = Result<(), Cause>> + Send;
+
+    /// Replaces the whole mesh configuration
+    fn apply(&mut self, mesh: &Mesh) -> impl Future<Output = Result<(), Cause>> + Send;
+
+    fn links(&mut self) -> impl Future<Output = Result<Links, Cause>> + Send;
+
+    /// The device moved to another network, so connections have to be made again
+    fn network_changed(&mut self) -> impl Future<Output = Result<(), Cause>> + Send;
+
+    /// Also called after `start` failed
+    fn stop(&mut self) -> impl Future<Output = ()> + Send;
+}
