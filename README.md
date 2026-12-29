@@ -17,3 +17,8 @@ or, in an existing checkout:
 
 - `doc/`: decisions and inner workings, written for agents
 - `libtelio/`: submodule, [our fork](https://github.com/Jauler/libtelio) with patches on the `meshy` branch, based on v8.1.3
+
+## License
+
+GPL-3.0-only, see [LICENSE](LICENSE). This is the license of libtelio, which our code
+links to.
