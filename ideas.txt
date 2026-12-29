@@ -9,3 +9,6 @@ Things to maybe do. One per line, newest at the bottom. Delete when done or drop
 - Windows support
 - ESP32 or similar: separate relay-only client
 - Nodes announce their own subnets, instead of configuring them on every client
+- File sharing: every device can easily send files to and receive files from the others
+- Clipboard sharing: copy on one device, paste on another with little effort
+- Terminal access to other devices with minimal friction (may depend on the platform)
