@@ -8,3 +8,5 @@ Say where it is and how it was found (seen, or only read in code).
 - libtelio starcast: only the inner source IP is checked, so a peer can forge it, bypass allow_multicast and send UDP to any address, including LANs behind the receiver (seen in lab)
 - libtelio starcast: multicast packets above the tunnel MTU are lost with neptun and arrive corrupted with linux-native (seen in lab)
 - libtelio: without a router that supports UPnP, every direct connection attempt logs a "UPnP failed to ping" warning (seen in E2E)
+- libtelio: an offline relayed peer with a proxying keepalive gets a handshake attempt about every 5 s forever; `enable_polling` only helps if the relay answers polls, and nordderper 1.0.8 didn't (seen in lab)
+- libtelio: `enable_battery_saving_defaults` keeps direct peers at 10 s and STUN polling at 25 s, so an LTE modem never sleeps with a direct peer (10 s seen in lab, STUN read in code)

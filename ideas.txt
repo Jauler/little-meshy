@@ -11,3 +11,4 @@ Things to maybe do. One per line, newest at the bottom. Delete when done or drop
 - File sharing: every device can easily send files to and receive files from the others
 - Clipboard sharing: copy on one device, paste on another with little effort
 - Terminal access to other devices with minimal friction (may depend on the platform)
+- libtelio: treat the relay connection as dead when derper's own message (about every 63 s) stops coming, so quiet nodes don't stay unreachable for 10 minutes (doc/battery.md)
