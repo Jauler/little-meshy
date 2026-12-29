@@ -1,4 +1,4 @@
-# Started by conftest.py, which also writes the configuration in $MESHY_ETC
+# Started by conftest.py
 name: meshy-e2e
 
 x-node: &node
@@ -10,15 +10,11 @@ x-node: &node
   devices: [/dev/net/tun]
   volumes:
     - build-cache:/cache:ro
-    - ${MESHY_ETC:?set by conftest.py}:/etc/meshy:ro
   networks: [lan]
 
 services:
-  relay:
-    build: { context: ., target: relay }
-    image: meshy-e2e-relay
-    init: true
-    stop_grace_period: 1s
+  hub:
+    <<: *node
     networks: { lan: { ipv4_address: 10.77.0.2 } }
   # Two of each kind, so that every combination of adapters talks to each other
   kernel1: *node
@@ -37,7 +33,6 @@ services:
     volumes:
       - ${ANDROID_HOME:-~/Android/Sdk}:/sdk:ro
       - ../../android/app/build/outputs/apk/debug:/apk:ro
-      - ${MESHY_ETC}:/etc/meshy:ro
     networks: [lan]
 
 networks:

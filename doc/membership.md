@@ -1,14 +1,12 @@
 # Membership and discovery
 
-Status: **our own server, being built**, see [hub.md](hub.md). Nord's relays probe every 15 s, which keeps a
-phone's modem on, see [battery.md](battery.md). For now every node reads the same
-hand-written `network.toml`. Everything
-about Nord's API below comes from client code (`clis/tcli/src/nord.rs`) and libtelio's test
+Status: **our own server**, see [hub.md](hub.md). Nord's relays probe every 15 s, which keeps a
+phone's modem on, see [battery.md](battery.md). Everything about Nord's API below comes from client code (`clis/tcli/src/nord.rs`) and libtelio's test
 mock unless noted, and hasn't been tried against the real API.
 
 ## What is decided
 
-- **Whatever we choose only replaces the network file.** The engine takes a `Network` and
+- **The source of the network is separate from the engine**, which takes a `Network` and
   doesn't care where it came from.
 - little-meshy replaces the NordVPN app's Meshnet on the owner's devices.
 - Finding each other's addresses needs nothing from us: libtelio exchanges them through

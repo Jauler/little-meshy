@@ -13,6 +13,8 @@ pub enum Link {
     /// No connection at the moment. The transport keeps trying.
     #[default]
     Offline,
+    /// No recent traffic, so nobody knows whether it's reachable. The next packet tells.
+    Idle,
     Relay,
     Direct,
 }
@@ -21,6 +23,7 @@ impl fmt::Display for Link {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.pad(match self {
             Self::Offline => "offline",
+            Self::Idle => "idle",
             Self::Relay => "relay",
             Self::Direct => "direct",
         })
@@ -46,6 +49,9 @@ pub struct Status {
     pub tunnel: Option<String>,
     pub relay_connected: bool,
     pub peers: Vec<PeerStatus>,
+    /// Why the newest settings aren't in use, but the ones before
+    #[serde(default)]
+    pub settings_problem: Option<String>,
     /// What currently can't be done. It's retried until it works.
     pub problems: Vec<String>,
 }
@@ -56,7 +62,7 @@ mod tests {
 
     #[test]
     fn links_have_the_same_names_for_people_and_programs() {
-        for link in [Link::Offline, Link::Relay, Link::Direct] {
+        for link in [Link::Offline, Link::Idle, Link::Relay, Link::Direct] {
             assert_eq!(serde_json::to_string(&link).unwrap(), format!("\"{link}\""));
         }
         assert_eq!(format!("{:8}|", Link::Relay), "relay   |");

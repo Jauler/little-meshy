@@ -62,12 +62,11 @@ The environment needs the secrets `ANDROID_KEYSTORE` (the output of `base64`) an
 
 The debug build is `lt.meshy.app.debug`, with its own name and icon, so it can be tried on a
 phone without touching the release. They are separate apps with separate keys, so each needs
-its own entry in the network file. Android runs one VPN at a time: turning one on turns the
+its own invite. Android runs one VPN at a time: turning one on turns the
 other off.
 
 ## The Debian package
 
 `packaging/deb.sh` calls `dpkg-deb` directly, because the package is only two binaries and a
-unit. The service isn't enabled on installation, since the machine needs a key and a network
-file first. An upgrade restarts it if it was running. Removing the package, even with purge,
-keeps `/var/lib/meshy/key`: a new key would be a new node to all others.
+unit. The service isn't enabled on installation. It only waits until `meshy join`. An upgrade restarts it if it was running. Removing the package, even with purge,
+keeps `/var/lib/meshy`: without its key the machine has to join again.

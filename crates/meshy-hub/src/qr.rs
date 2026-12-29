@@ -1,10 +1,9 @@
 //! Draws invites as QR codes, for the web page and for terminals.
 
+use meshy_core::hub::JOIN_LINK;
 use qrcodegen::{DataTooLong, QrCode, QrCodeEcc};
 use serde::{Deserialize, Serialize};
 
-/// The app opens links that start like this
-const LINK: &str = "meshy://join/";
 /// Without enough space around it, cameras don't find the code
 const MARGIN: i32 = 4;
 
@@ -18,7 +17,7 @@ pub struct Drawing {
 }
 
 fn code(token: &str) -> Result<QrCode, DataTooLong> {
-    QrCode::encode_text(&format!("{LINK}{token}"), QrCodeEcc::Medium)
+    QrCode::encode_text(&format!("{JOIN_LINK}{token}"), QrCodeEcc::Medium)
 }
 
 pub fn draw(token: &str) -> Result<Drawing, DataTooLong> {

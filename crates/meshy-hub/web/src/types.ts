@@ -14,7 +14,7 @@ relay_wake_minutes: number,
  */
 poll_minutes: number, providers: Array<Provider>, endpoint_interval_secs: number, upgrade_bytes_per_sec: number, idle_bytes_per_sec: number, idle_timeout_secs: number, keepalive_direct_secs: number, 
 /**
- * 0 turns it off
+ * 0 turns it off, unless direct paths are always wanted
  */
 keepalive_relayed_secs: number, 
 /**

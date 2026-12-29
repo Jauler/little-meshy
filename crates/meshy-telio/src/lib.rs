@@ -10,8 +10,10 @@ use std::os::fd::OwnedFd;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
+use serde_json::Value;
 use telio_core::device::{AdapterType, Device, DeviceConfig};
 use telio_core::telio_model::event::Event;
+use telio_core::telio_model::features::Features;
 pub use telio_core::telio_sockets::{native::NativeSocket, Protector};
 use tokio::sync::oneshot;
 use tracing::{debug, trace, warn};
@@ -89,9 +91,15 @@ impl Telio {
 impl Transport for Telio {
     type Tunnel = Tunnel;
 
-    async fn start(&mut self, key: &SecretKey, tunnel: Tunnel) -> Result<(), Cause> {
+    async fn start(
+        &mut self,
+        key: &SecretKey,
+        features: &Value,
+        tunnel: Tunnel,
+    ) -> Result<(), Cause> {
         let key = key.clone();
-        self.call(move |w| w.start(&key, tunnel)).await?
+        let features = convert::features(features)?;
+        self.call(move |w| w.start(&key, features, tunnel)).await?
     }
 
     async fn replace_tunnel(&mut self, tunnel: Tunnel) -> Result<(), Cause> {
@@ -146,7 +154,7 @@ impl Worker {
         Ok(self.device.as_ref().ok_or("libtelio isn't running")?)
     }
 
-    fn start(&mut self, key: &SecretKey, tunnel: Tunnel) -> Result<(), Cause> {
+    fn start(&mut self, key: &SecretKey, features: Features, tunnel: Tunnel) -> Result<(), Cause> {
         self.stop();
         // A new one, so late events of the last device can't affect it
         self.relays = Arc::default();
@@ -159,7 +167,7 @@ impl Worker {
             }
             on_change();
         };
-        let device = Device::new(convert::features(), on_event, self.protector.clone())?;
+        let device = Device::new(features, on_event, self.protector.clone())?;
         // Kept even if starting fails, so that stop() cleans it up
         let device = self.device.insert(device);
 

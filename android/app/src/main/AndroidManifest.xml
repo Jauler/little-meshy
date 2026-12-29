@@ -10,10 +10,21 @@
         android:icon="@mipmap/ic_launcher"
         android:label="little-meshy"
         android:theme="@android:style/Theme.DeviceDefault.Light">
-        <activity android:name=".MainActivity" android:exported="true">
+        <!-- One instance, so that a link opens the screen that is there already -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- What the QR codes of invites contain -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="meshy" android:host="join" />
             </intent-filter>
         </activity>
         <service

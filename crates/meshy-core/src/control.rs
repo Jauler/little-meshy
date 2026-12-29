@@ -1,24 +1,60 @@
 //! What the command line tool and the daemon say to each other: one JSON value per
 //! line, a request and then its response.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
+use crate::config::Node;
 use crate::status::Status;
+
+/// The text form of an invite, kept out of logs
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Token(pub String);
+
+impl fmt::Debug for Token {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("(hidden)")
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Request {
     Status,
-    /// Read the files again and apply them
-    Reload,
+    /// Become a member of the hub that made this invite
+    Join(Token),
+    /// `force` also leaves if the hub can't be told
+    Leave {
+        force: bool,
+    },
+    /// Ask the hub now instead of waiting for the next time
+    Refresh,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Response {
     Status(Status),
-    /// The files were accepted. Lists what couldn't be applied yet.
-    Reloaded(Vec<String>),
+    /// How others see this device
+    Joined(Node),
+    Done,
     /// The request was refused and nothing changed
     Error(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invites_stay_out_of_logs() {
+        let join = Request::Join(Token("secret".into()));
+        assert_eq!(format!("{join:?}"), "Join((hidden))");
+        assert_eq!(
+            serde_json::to_string(&join).unwrap(),
+            r#"{"join":"secret"}"#
+        );
+    }
 }

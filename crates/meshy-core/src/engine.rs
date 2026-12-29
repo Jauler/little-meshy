@@ -8,14 +8,16 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{interval_at, Instant, MissedTickBehavior};
 use tracing::{debug, debug_span, info, trace, warn, Instrument};
 
-use crate::config::{Mesh, Network, NotListed};
+use crate::config::Mesh;
 use crate::keys::SecretKey;
 use crate::os::{Applied, Os, OsState};
-use crate::status::{PeerStatus, Status};
+use crate::settings::Settings;
+use crate::status::{Link, PeerStatus, Status};
 use crate::transport::{Links, Transport};
 use crate::Cause;
 
@@ -39,17 +41,10 @@ pub enum Trigger {
 #[error("the engine has stopped")]
 pub struct Stopped;
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum RequestError {
-    #[error(transparent)]
-    NotListed(#[from] NotListed),
-    #[error(transparent)]
-    Stopped(#[from] Stopped),
-}
-
 enum Event {
     /// Answered with the problems of the run it caused
     Request(Box<Wanted>, oneshot::Sender<Vec<String>>),
+    Forget(oneshot::Sender<()>),
     Wake(Trigger),
     Status(oneshot::Sender<Option<Status>>),
     Stop,
@@ -90,17 +85,29 @@ fn bit(trigger: Trigger) -> u8 {
 }
 
 impl Handle {
-    /// Requests this network. Returns what couldn't be applied yet; the engine keeps
-    /// trying. If the key isn't in the network, the previous request stays.
+    /// Requests this network, and [features](Settings::features) for the transport.
+    /// Returns what couldn't be applied yet; the engine keeps trying.
     pub async fn request(
         &self,
         key: SecretKey,
-        network: &Network,
-    ) -> Result<Vec<String>, RequestError> {
-        let mesh = network.mesh_for(&key.public())?;
+        mesh: Mesh,
+        features: Value,
+    ) -> Result<Vec<String>, Stopped> {
         let (reply, answer) = oneshot::channel();
-        self.send(Event::Request(Box::new(Wanted { key, mesh }), reply))?;
-        answer.await.map_err(|_| Stopped.into())
+        let wanted = Wanted {
+            key,
+            mesh,
+            features,
+        };
+        self.send(Event::Request(Box::new(wanted), reply))?;
+        answer.await.map_err(|_| Stopped)
+    }
+
+    /// Takes everything down and waits for another request
+    pub async fn forget(&self) -> Result<(), Stopped> {
+        let (reply, answer) = oneshot::channel();
+        self.send(Event::Forget(reply))?;
+        answer.await.map_err(|_| Stopped)
     }
 
     /// Nothing while no network was requested
@@ -136,11 +143,26 @@ impl Handle {
 struct Wanted {
     key: SecretKey,
     mesh: Mesh,
+    features: Value,
+}
+
+/// Features the transport didn't start with
+struct Refused {
+    features: Value,
+    reason: String,
+    /// What it did start with
+    instead: Value,
+}
+
+enum StartError {
+    Tunnel(Cause),
+    Transport(Cause),
 }
 
 /// A started transport
 struct Running {
     key: SecretKey,
+    features: Value,
     /// What the transport accepted last. It has no way to ask for it.
     applied: Option<Mesh>,
     /// The device moved, and the transport hasn't been told successfully yet
@@ -153,6 +175,9 @@ struct Engine<T, O> {
     os: O,
     wanted: Option<Wanted>,
     running: Option<Running>,
+    /// The last wanted features that worked
+    good: Option<Value>,
+    refused: Option<Refused>,
     problems: Vec<String>,
 }
 
@@ -167,6 +192,8 @@ where
         os,
         wanted: None,
         running: None,
+        good: None,
+        refused: None,
         problems: vec![],
     };
     let mut tick = interval_at(Instant::now() + TICK, TICK);
@@ -184,6 +211,13 @@ where
                 engine.consolidate(Trigger::Requested).await;
                 // Whoever asked may have gone
                 let _ = reply.send(engine.problems.clone());
+            }
+            Event::Forget(reply) => {
+                info!("leaving the network");
+                engine.wanted = None;
+                engine.halt().await;
+                engine.problems.clear();
+                let _ = reply.send(());
             }
             Event::Wake(trigger) => {
                 // Cleared first, so a change during the run causes another one
@@ -225,6 +259,17 @@ where
             info!("the key changed, starting again");
             self.halt().await;
         }
+        let refused = self.refused_of(wanted);
+        let features = refused.map_or(&wanted.features, |r| &r.instead).clone();
+        if self
+            .running
+            .as_ref()
+            .is_some_and(|r| r.features != features)
+        {
+            info!("the features changed, starting a new tunnel");
+            debug!(%features);
+            self.halt().await;
+        }
         let os_state = OsState::for_mesh(&wanted.mesh);
         let mut running = match self.running.take() {
             Some(running) => running,
@@ -233,6 +278,9 @@ where
                 Err(e) => return problems.push(format!("can't start the tunnel: {e}")),
             },
         };
+        if let Some(Refused { reason, .. }) = self.refused_of(wanted) {
+            problems.push(format!("can't use the new settings: {reason}"));
+        }
         running.reconnect |= trigger == Trigger::NetworkChanged;
 
         if let Err(e) = self.apply_mesh(&mut running, wanted).await {
@@ -265,19 +313,70 @@ where
         self.running = Some(running);
     }
 
+    fn refused_of(&self, wanted: &Wanted) -> Option<&Refused> {
+        let refused = self.refused.as_ref();
+        refused.filter(|r| r.features == wanted.features)
+    }
+
+    /// Without working features the device couldn't be reached, not even to correct them.
+    /// So if it doesn't start with the wanted ones, others are tried.
     async fn launch(&mut self, wanted: &Wanted, os_state: &OsState) -> Result<Running, Cause> {
+        if let Some(refused) = self.refused_of(wanted) {
+            let instead = refused.instead.clone();
+            debug!("starting without the features that didn't work");
+            return match self.start(wanted, &instead, os_state).await {
+                Err(StartError::Tunnel(e) | StartError::Transport(e)) => Err(e),
+                Ok(running) => Ok(running),
+            };
+        }
+        let error = match self.start(wanted, &wanted.features, os_state).await {
+            Ok(running) => {
+                self.good = Some(wanted.features.clone());
+                self.refused = None;
+                return Ok(running);
+            }
+            Err(StartError::Tunnel(e)) => return Err(e),
+            Err(StartError::Transport(e)) => e,
+        };
+        let others = [self.good.clone(), Some(Settings::default().features())];
+        for other in others.into_iter().flatten() {
+            if other == wanted.features {
+                continue;
+            }
+            debug!(features = %other, "trying features that should work");
+            if let Ok(running) = self.start(wanted, &other, os_state).await {
+                self.refused = Some(Refused {
+                    features: wanted.features.clone(),
+                    reason: error.to_string(),
+                    instead: other,
+                });
+                return Ok(running);
+            }
+        }
+        // Then it's probably not because of the features
+        Err(error)
+    }
+
+    async fn start(
+        &mut self,
+        wanted: &Wanted,
+        features: &Value,
+        os_state: &OsState,
+    ) -> Result<Running, StartError> {
         debug!("not running, starting");
-        let tunnel = self.os.open(os_state).await?;
+        let tunnel = self.os.open(os_state).await;
+        let tunnel = tunnel.map_err(StartError::Tunnel)?;
         debug!(tunnel = %self.os.describe(), "tunnel prepared, starting the transport");
-        if let Err(e) = self.transport.start(&wanted.key, tunnel).await {
+        if let Err(e) = self.transport.start(&wanted.key, features, tunnel).await {
             debug!(error = %e, "the transport didn't start, removing the tunnel");
             self.take_down().await;
-            return Err(e);
+            return Err(StartError::Transport(e));
         }
         let node = &wanted.mesh.node;
         info!(node = %node.name, ip = %node.ip, tunnel = %self.os.describe(), "started");
         Ok(Running {
             key: wanted.key.clone(),
+            features: features.clone(),
             applied: None,
             reconnect: false,
             links: Links::default(),
@@ -326,7 +425,8 @@ where
                 debug!(error = %e, "can't read the connections, showing the last known ones");
             }
         }
-        let mesh = &self.wanted.as_ref()?.mesh;
+        let wanted = self.wanted.as_ref()?;
+        let mesh = &wanted.mesh;
         let links = self.running.as_ref().map(|r| &r.links);
         let peers = mesh.peers.iter().map(|peer| {
             let seen = links.and_then(|l| l.peers.iter().find(|p| p.key == peer.key));
@@ -345,16 +445,27 @@ where
             tunnel: self.running.as_ref().map(|_| self.os.describe()),
             relay_connected: links.is_some_and(|l| l.relay_connected),
             peers: peers.collect(),
+            settings_problem: self.refused_of(wanted).map(|r| r.reason.clone()),
             problems: self.problems.clone(),
         })
     }
+}
+
+/// Whether a peer that is on but quiet still counts as connected. Otherwise WireGuard
+/// forgets it after 3 minutes, just as if it was off.
+fn keeps_relayed_alive(features: &Value) -> bool {
+    !features["wireguard"]["persistent_keepalive"]["proxying"].is_null()
 }
 
 async fn refresh_links<T: Transport>(
     transport: &mut T,
     running: &mut Running,
 ) -> Result<(), Cause> {
-    let links = transport.links().await?;
+    let mut links = transport.links().await?;
+    if links.relay_connected && !keeps_relayed_alive(&running.features) {
+        let quiet = links.peers.iter_mut().filter(|p| p.link == Link::Offline);
+        quiet.for_each(|p| p.link = Link::Idle);
+    }
     if links == running.links {
         trace!("connections unchanged");
         return Ok(());
@@ -381,4 +492,4 @@ async fn refresh_links<T: Transport>(
 
 #[cfg(test)]
 #[path = "engine_tests.rs"]
-mod tests;
+pub(crate) mod tests;

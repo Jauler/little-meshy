@@ -358,9 +358,11 @@ async fn network(
         // It was a member a moment ago
         let member = store.member(&caller).ok_or_else(Failure::unauthorized)?;
         let mesh = store.network(&hub.relay_address).mesh_for(&caller);
+        let settings = store.settings_of(member)?;
         Current {
             mesh: mesh.map_err(|_| Failure::unauthorized())?,
-            settings: store.settings_of(member)?,
+            settings_id: settings.id(),
+            settings,
         }
     };
     let internal = |e| Failure::new(StatusCode::INTERNAL_SERVER_ERROR, e);
@@ -435,9 +437,11 @@ async fn get_settings(State(hub): Shared) -> Json<Settings> {
 
 async fn set_settings(
     State(hub): Shared,
-    body: Result<Json<Settings>, JsonRejection>,
+    body: Result<Json<Overrides>, JsonRejection>,
 ) -> Result<StatusCode, Failure> {
-    let settings = read(body)?;
+    // Unlike reading them directly, this refuses names that don't exist
+    let settings = Settings::default().with(&read(body)?);
+    let settings = settings.map_err(|e| Failure::new(StatusCode::BAD_REQUEST, e))?;
     hub.store().set_settings(settings.clone())?;
     info!(id = settings.id(), "new settings for all devices");
     debug!(?settings);

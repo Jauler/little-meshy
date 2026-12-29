@@ -11,6 +11,7 @@ publish = false
 
 [workspace.dependencies]
 meshy-core = { path = "crates/meshy-core" }
+meshy-client = { path = "crates/meshy-client" }
 meshy-telio = { path = "crates/meshy-telio" }
 
 # Without default features the closed libfirewall isn't compiled in

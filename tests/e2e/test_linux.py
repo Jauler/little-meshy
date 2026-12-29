@@ -39,33 +39,102 @@ def test_a_deleted_interface_returns(mesh):
         wait_until(lambda: node.pings(mesh[3], 1), 20, f"{node} is connected again")
 
 
-def test_nodes_are_removed_and_added_by_a_reload(mesh, network):
+def test_a_node_leaves_and_joins_again(mesh, hub):
     pid = mesh[0].run("pgrep -x meshyd").stdout
-    network.write(mesh[:3])
-    try:
-        assert "nodes: 3" in mesh[0].run("meshy check").stdout
-        mesh[0].run("meshy reload")
-        assert mesh[0].link(mesh[3]) is None
-        assert not mesh[0].pings(mesh[3], 1)
-        assert mesh[0].pings(mesh[1])
-    finally:
-        network.write(mesh)
-    mesh[0].run("meshy reload")
+    mesh[3].run("meshy leave")
+    assert hub.member(mesh[3]) is None
+    assert "isn't in a network" in mesh[3].run("meshy status", check=False).stderr
+    assert "meshy0" not in mesh[3].run("ip link").stdout
+    mesh[0].refresh()
+    wait_until(lambda: mesh[0].link(mesh[3]) is None, 5, "the others notice")
+    assert mesh[0].pings(mesh[1])
+
+    old = mesh[3].ip
+    mesh[3].join(hub)
+    assert mesh[3].ip != old
+    for node in mesh[:3]:
+        node.refresh()
     wait_until(lambda: mesh[0].pings(mesh[3], 1), 30, "the node is back")
     assert mesh[0].run("pgrep -x meshyd").stdout == pid
 
 
-def test_an_invalid_file_changes_nothing(mesh, network):
-    good = network.file.read_text()
-    network.file.write_text(good.replace("100.64.1.2", "10.0.0.1"))
+def test_a_removed_node_is_told(mesh, hub):
+    hub.remove(mesh[2])
+    mesh[2].refresh()
+    told = lambda: any("isn't a member" in p for p in mesh[2].status()["problems"])
+    wait_until(told, 5, "the node knows that it was removed")
+    mesh[2].run("meshy leave")
+    mesh[2].join(hub)
+    for node in mesh:
+        node.refresh()
+    wait_until(lambda: all_linked(mesh, "direct"), 60, "the node is back")
+
+
+def test_settings_from_the_hub_are_used(mesh, hub):
+    """With new features, meshyd has to start a new tunnel"""
+    for node, others in ((mesh[0], mesh[1:]), (mesh[3], mesh[:3])):
+        hub.set_for(node, direct="never")
+        node.refresh()
+        wait_until(lambda: hub.applied(node) == {"state": "applied"}, 20, "the hub knows")
+        relayed = lambda: all(node.link(o) == "relay" == o.link(node) for o in others)
+        wait_until(relayed, 40, f"{node} only uses the relay")
+        assert node.pings(others[0])
+        hub.set_for(node)
+        assert hub.applied(node) == {"state": "waiting"}
+        node.refresh()
+        direct = lambda: all(node.link(o) == "direct" == o.link(node) for o in others)
+        wait_until(direct, 60, f"{node} connects directly again")
+
+
+def test_settings_that_do_not_work_change_nothing(mesh, hub):
+    hub.set_for(mesh[1], extra={"wireguard": "fast"})
+    mesh[1].refresh()
+    wait_until(lambda: hub.applied(mesh[1])["state"] == "refused", 20, "the hub knows")
+    assert "wireguard" in mesh[1].log().lower()
+    wait_until(lambda: mesh[1].pings(mesh[0], 1), 30, "the node still works")
+    hub.set_for(mesh[1])
+    mesh[1].refresh()
+    wait_until(lambda: hub.applied(mesh[1])["state"] == "applied", 20, "the hub knows")
+    assert mesh[1].status()["problems"] == []
+
+
+def test_direct_paths_only_while_busy(mesh, hub):
+    """What phones need, see doc/battery.md"""
+    hub.set(direct="busy", idle_timeout_secs=15, keepalive_direct_secs=25,
+            keepalive_relayed_secs=0)
     try:
-        for command in ("meshy check", "meshy reload"):
-            result = mesh[0].run(command, check=False)
-            assert result.returncode == 1
-            assert "network.toml: line 7: 10.0.0.1 is outside" in result.stderr
-        assert mesh[0].pings(mesh[1])
+        for node in mesh:
+            node.refresh()
+        wait_until(lambda: all_linked(mesh, "idle"), 60, "nobody talks")
+        a, b = mesh[1], mesh[2]
+        a.run(f"ping -i 0.1 -s 1000 {b.ip} > /dev/null & sleep 0.1")
+        wait_until(lambda: a.link(b) == "direct" == b.link(a), 60, "a busy pair goes direct")
+        assert a.link(mesh[0]) == "idle"
+        a.run("pkill ping")
+        wait_until(lambda: a.link(b) == "relay" == b.link(a), 60, "and back when it's quiet")
+        assert_all_ping((a, b))
     finally:
-        network.file.write_text(good)
+        hub.set()
+        for node in mesh:
+            node.refresh()
+    wait_until(lambda: all_linked(mesh, "direct"), 60, "all are direct again")
+
+
+def test_nodes_work_without_the_hub(mesh, hub):
+    hub.stop()
+    try:
+        assert_all_ping(mesh[:3])
+        mesh[3].stop()
+        mesh[3].start()
+        wait_until(lambda: mesh[3].status(), 10, "it uses the network from last time")
+        unreachable = lambda: any("can't reach the hub" in p for p in mesh[3].status()["problems"])
+        wait_until(unreachable, 10, "it says what's missing")
+    finally:
+        hub.start()
+    wait_until(lambda: mesh[3].pings(mesh[0], 1), 60, "all is well again")
+    mesh[3].refresh()
+    wait_until(lambda: mesh[3].status()["problems"] == [], 10, "the hub is back")
+    wait_until(lambda: all_linked(mesh, "direct"), 60, "all are direct again")
 
 
 def test_a_killed_daemon_recovers(mesh):

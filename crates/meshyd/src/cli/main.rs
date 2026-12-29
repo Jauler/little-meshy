@@ -1,13 +1,13 @@
 //! `meshy`, the command line tool.
 
+use std::io::IsTerminal;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use meshy_core::config::node_block;
-use meshy_core::control::{Request, Response};
+use meshy_core::control::{Request, Response, Token};
 use meshy_core::status::{Link, Status};
 use meshy_core::Cause;
-use meshyd::settings::{NodeFiles, SocketPath};
+use meshyd::settings::SocketPath;
 use meshyd::socket;
 
 /// Sets up and shows the little-meshy network
@@ -20,24 +20,23 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Create this machine's key and print its entry for the network file
-    Init {
-        /// What to call this machine
-        #[arg(long)]
-        name: String,
-        /// Its mesh address, such as 100.64.1.1
-        #[arg(long)]
-        ip: String,
+    /// Join a network with an invite from its hub
+    Join {
+        /// The invite. Without it you're asked, which keeps it out of the shell's history.
+        invite: Option<String>,
         #[command(flatten)]
-        files: NodeFiles,
+        socket: SocketPath,
     },
-    /// Check the network file. Doesn't need the daemon.
-    Check {
+    /// Leave the network. Coming back needs a new invite.
+    Leave {
+        /// Also if the hub can't be told. It keeps listing this machine then.
+        #[arg(long)]
+        force: bool,
         #[command(flatten)]
-        files: NodeFiles,
+        socket: SocketPath,
     },
-    /// Make the daemon read its files again
-    Reload {
+    /// Ask the hub for changes now instead of within the next minutes
+    Refresh {
         #[command(flatten)]
         socket: SocketPath,
     },
@@ -69,18 +68,18 @@ fn main() -> ExitCode {
 
 fn run(command: Command) -> Result<(), Cause> {
     match command {
-        Command::Init { name, ip, files } => init(&name, &ip, &files),
-        Command::Check { files } => check(&files),
-        Command::Reload { socket } => match ask(&socket, &Request::Reload)? {
-            Response::Reloaded(problems) => {
-                println!("reloaded");
-                for problem in problems {
-                    eprintln!("not done yet: {problem}");
+        Command::Join { invite, socket } => {
+            let invite = invite.map_or_else(read_invite, Ok)?;
+            match ask(&socket, &Request::Join(Token(invite)))? {
+                Response::Joined(node) => {
+                    println!("joined as {}, {}", node.name, node.ip);
+                    Ok(())
                 }
-                Ok(())
+                other => Err(unexpected(other)),
             }
-            other => Err(unexpected(other)),
-        },
+        }
+        Command::Leave { force, socket } => done(ask(&socket, &Request::Leave { force })?),
+        Command::Refresh { socket } => done(ask(&socket, &Request::Refresh)?),
         Command::Status { json, socket } => match ask(&socket, &Request::Status)? {
             Response::Status(status) if json => {
                 println!("{}", serde_json::to_string_pretty(&status)?);
@@ -118,33 +117,20 @@ fn unexpected(response: Response) -> Cause {
     }
 }
 
-fn init(name: &str, ip: &str, files: &NodeFiles) -> Result<(), Cause> {
-    let (key, new) = files.read_or_create_key()?;
-    let what = if new { "created" } else { "kept the existing" };
-    let path = files.key.display();
-    // Separate from the entry, so that it can be redirected into the file
-    eprintln!("{what} key {path}. Add this to the network file on every machine:");
-    print!("{}", node_block(name, ip, &key.public()));
-    Ok(())
+fn done(response: Response) -> Result<(), Cause> {
+    match response {
+        Response::Done => Ok(()),
+        other => Err(unexpected(other)),
+    }
 }
 
-fn check(files: &NodeFiles) -> Result<(), Cause> {
-    let network = files.read_network()?;
-    println!(
-        "{} is valid, nodes: {}, relays: {}",
-        files.network.display(),
-        network.nodes.len(),
-        network.relays.len()
-    );
-    // Without root the key can't be read, but the rest is still worth checking
-    match files.read_key() {
-        Ok(key) => println!(
-            "this machine is {}",
-            network.mesh_for(&key.public())?.node.name
-        ),
-        Err(e) => eprintln!("didn't check that this machine is listed: {e}"),
+fn read_invite() -> Result<String, Cause> {
+    if std::io::stdin().is_terminal() {
+        eprint!("Paste the invite: ");
     }
-    Ok(())
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    Ok(line.trim().to_owned())
 }
 
 fn table(status: &Status) -> String {
@@ -162,6 +148,7 @@ fn table(status: &Status) -> String {
         let endpoint = peer.endpoint.map(|e| format!("  {e}")).unwrap_or_default();
         let link = match peer.link {
             Link::Offline => "offline",
+            Link::Idle => "idle",
             Link::Relay => "through relay",
             Link::Direct => "direct",
         };
@@ -204,6 +191,7 @@ mod tests {
                 peer("phone", 13, Link::Direct, Some("192.0.2.9:41234")),
                 peer("nas", 4, Link::Offline, None),
             ],
+            settings_problem: None,
             problems: vec![],
         };
         assert_eq!(

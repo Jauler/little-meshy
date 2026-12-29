@@ -1,11 +1,12 @@
 use std::sync::Mutex;
 
+use serde_json::json;
 use tokio::task::JoinHandle;
 use tokio::time::sleep;
 
 use super::*;
 use crate::config::tests::{network, secret};
-use crate::status::Link;
+use crate::settings::Direct;
 use crate::transport::Peer;
 
 /// The world around the engine: records what it does, and fails where a test asks it to
@@ -22,7 +23,7 @@ struct World {
 }
 
 #[derive(Clone, Default)]
-struct Fake(Arc<Mutex<World>>);
+pub struct Fake(Arc<Mutex<World>>);
 
 impl Fake {
     fn with<R>(&self, f: impl FnOnce(&mut World) -> R) -> R {
@@ -40,11 +41,11 @@ impl Fake {
     }
 
     /// What happened since the last call
-    fn log(&self) -> Vec<String> {
+    pub fn log(&self) -> Vec<String> {
         self.with(|w| std::mem::take(&mut w.log))
     }
 
-    fn fail(&self, calls: &[&'static str]) {
+    pub fn fail(&self, calls: &[&'static str]) {
         self.with(|w| w.failing = calls.to_vec());
     }
 
@@ -63,8 +64,14 @@ impl Fake {
 
 impl Transport for Fake {
     type Tunnel = u32;
-    async fn start(&mut self, _: &SecretKey, tunnel: u32) -> Result<(), Cause> {
-        self.call("start", format!(" {tunnel}"))
+    async fn start(&mut self, _: &SecretKey, features: &Value, tunnel: u32) -> Result<(), Cause> {
+        let bad = features["bad"].as_bool().unwrap_or(false);
+        let marked = features["mark"].as_str().unwrap_or_default();
+        self.call("start", format!(" {tunnel}{marked}"))?;
+        if bad {
+            return Err("bad features".into());
+        }
+        Ok(())
     }
     async fn replace_tunnel(&mut self, tunnel: u32) -> Result<(), Cause> {
         self.call("replace", format!(" {tunnel}"))
@@ -117,7 +124,7 @@ impl Os for Fake {
     }
 }
 
-fn spawn() -> (Handle, Fake, JoinHandle<()>) {
+pub fn spawn() -> (Handle, Fake, JoinHandle<()>) {
     // Formats every log line, so a broken one fails here
     let _ = tracing::subscriber::set_global_default(Discard);
     let (handle, inbox) = queue();
@@ -148,9 +155,23 @@ impl tracing::Subscriber for Discard {
     fn exit(&self, _: &tracing::span::Id) {}
 }
 
+async fn request(handle: &Handle, own: u8, nodes: &[u8]) -> Result<Vec<String>, Stopped> {
+    request_with(handle, own, nodes, Settings::default().features()).await
+}
+
+async fn request_with(
+    handle: &Handle,
+    own: u8,
+    nodes: &[u8],
+    features: Value,
+) -> Result<Vec<String>, Stopped> {
+    let mesh = network(nodes).mesh_for(&secret(own).public()).unwrap();
+    handle.request(secret(own), mesh, features).await
+}
+
 async fn started(nodes: &[u8]) -> (Handle, Fake, JoinHandle<()>) {
     let (handle, fake, task) = spawn();
-    let problems = handle.request(secret(1), &network(nodes)).await.unwrap();
+    let problems = request(&handle, 1, nodes).await.unwrap();
     assert!(problems.is_empty(), "{problems:?}");
     (handle, fake, task)
 }
@@ -181,7 +202,7 @@ async fn nothing_happens_when_everything_matches() {
     fake.log();
     ticks(10).await;
     handle.wake(Trigger::OsChanged);
-    handle.request(secret(1), &network(&[1, 2])).await.unwrap();
+    request(&handle, 1, &[1, 2]).await.unwrap();
     assert!(fake.log().is_empty());
 }
 
@@ -198,25 +219,15 @@ async fn nothing_happens_before_a_request() {
 async fn a_changed_network_only_updates_the_mesh() {
     let (handle, fake, _task) = started(&[1, 2]).await;
     fake.log();
-    handle.request(secret(1), &network(&[1, 3])).await.unwrap();
+    request(&handle, 1, &[1, 3]).await.unwrap();
     assert_eq!(fake.log(), ["mesh n3"]);
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_network_without_this_node_is_refused_and_the_old_one_stays() {
-    let (handle, fake, _task) = started(&[1, 2]).await;
-    fake.log();
-    let error = handle.request(secret(1), &network(&[2, 3])).await;
-    assert!(matches!(error, Err(RequestError::NotListed(_))));
-    assert!(fake.log().is_empty());
-    assert_eq!(handle.status().await.unwrap().unwrap().peers[0].name, "n2");
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_new_key_starts_again() {
     let (handle, fake, _task) = started(&[1, 2]).await;
     fake.log();
-    handle.request(secret(2), &network(&[1, 2])).await.unwrap();
+    request(&handle, 2, &[1, 2]).await.unwrap();
     assert_eq!(
         fake.log(),
         [
@@ -267,7 +278,7 @@ async fn repeated_changes_are_merged() {
 async fn failed_steps_are_retried_and_do_not_block_others() {
     let (handle, fake, _task) = spawn();
     fake.fail(&["mesh", "links"]);
-    let problems = handle.request(secret(1), &network(&[1, 2])).await.unwrap();
+    let problems = request(&handle, 1, &[1, 2]).await.unwrap();
     assert_eq!(
         problems,
         [
@@ -314,7 +325,7 @@ async fn system_and_reconnect_failures_are_reported() {
 async fn a_failed_start_is_cleaned_up_and_retried() {
     let (handle, fake, _task) = spawn();
     fake.fail(&["start"]);
-    let problems = handle.request(secret(1), &network(&[1, 2])).await.unwrap();
+    let problems = request(&handle, 1, &[1, 2]).await.unwrap();
     assert_eq!(problems, ["can't start the tunnel: start failed"]);
     assert_eq!(fake.log(), ["open", "start 1", "stop", "close"]);
     let status = handle.status().await.unwrap().unwrap();
@@ -406,8 +417,8 @@ async fn stopping_takes_everything_down() {
     handle.stop();
     handle.wake(Trigger::OsChanged);
     assert_eq!(handle.status().await, Err(Stopped));
-    let error = handle.request(secret(1), &network(&[1, 2])).await;
-    assert_eq!(error, Err(RequestError::Stopped(Stopped)));
+    let error = request(&handle, 1, &[1, 2]).await;
+    assert_eq!(error, Err(Stopped));
 }
 
 #[tokio::test(start_paused = true)]
@@ -425,4 +436,121 @@ async fn the_engine_stops_when_nobody_can_reach_it() {
     drop(handle);
     task.await.unwrap();
     assert_eq!(fake.log(), ["stop", "close"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn changed_features_need_a_new_tunnel() {
+    let (handle, fake, _task) = started(&[1, 2]).await;
+    fake.log();
+    let features = json!({"mark": "a"});
+    let problems = request_with(&handle, 1, &[1, 2], features.clone()).await;
+    assert!(problems.unwrap().is_empty());
+    let all = [
+        "stop",
+        "close",
+        "open",
+        "start 2a",
+        "mesh n2",
+        "system 100.64.1.1",
+    ];
+    assert_eq!(fake.log(), all);
+    let again = request_with(&handle, 1, &[1, 3], features).await;
+    assert!(again.unwrap().is_empty());
+    assert_eq!(fake.log(), ["mesh n3"], "the same features change nothing");
+}
+
+#[tokio::test(start_paused = true)]
+async fn features_that_do_not_work_are_replaced_by_the_last_ones() {
+    let (handle, fake, _task) = spawn();
+    let good = json!({"mark": "good"});
+    request_with(&handle, 1, &[1, 2], good.clone())
+        .await
+        .unwrap();
+    fake.log();
+    let bad = json!({"bad": true, "mark": "bad"});
+    let problems = request_with(&handle, 1, &[1, 2], bad.clone())
+        .await
+        .unwrap();
+    assert_eq!(problems, ["can't use the new settings: bad features"]);
+    let starts = |log: Vec<String>| {
+        let starts = log.into_iter().filter(|l| l.starts_with("start"));
+        starts.collect::<Vec<_>>()
+    };
+    assert_eq!(starts(fake.log()), ["start 2bad", "start 3good"]);
+    let status = handle.status().await.unwrap().unwrap();
+    assert_eq!(status.settings_problem.as_deref(), Some("bad features"));
+    assert_eq!(status.tunnel.as_deref(), Some("fake"));
+
+    ticks(3).await;
+    assert!(fake.log().is_empty(), "the bad ones aren't tried again");
+    request_with(&handle, 2, &[1, 2], bad.clone())
+        .await
+        .unwrap();
+    assert_eq!(starts(fake.log()), ["start 4good"], "not even then");
+    fake.fail(&["start"]);
+    let problems = request_with(&handle, 1, &[1, 2], bad).await.unwrap();
+    assert_eq!(problems, ["can't start the tunnel: start failed"]);
+    fake.fail(&[]);
+    fake.log();
+    let problems = request_with(&handle, 1, &[1, 2], good).await.unwrap();
+    assert!(problems.is_empty());
+    assert_eq!(starts(fake.log()), ["start 6good"]);
+    let status = handle.status().await.unwrap().unwrap();
+    assert_eq!(status.settings_problem, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_any_working_features_the_defaults_are_used() {
+    let (handle, fake, _task) = spawn();
+    let bad = json!({"bad": true, "mark": "bad"});
+    let problems = request_with(&handle, 1, &[1, 2], bad.clone())
+        .await
+        .unwrap();
+    assert_eq!(problems, ["can't use the new settings: bad features"]);
+    assert!(fake.log().contains(&"start 2".into()));
+
+    // When nothing starts, the features aren't to blame
+    let (handle, fake, _task) = spawn();
+    fake.fail(&["start"]);
+    let problems = request_with(&handle, 1, &[1, 2], bad).await.unwrap();
+    assert_eq!(problems, ["can't start the tunnel: start failed"]);
+    let status = handle.status().await.unwrap().unwrap();
+    assert_eq!(status.settings_problem, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_forgotten_network_is_taken_down() {
+    let (handle, fake, _task) = started(&[1, 2]).await;
+    fake.log();
+    handle.forget().await.unwrap();
+    assert_eq!(fake.log(), ["stop", "close"]);
+    ticks(2).await;
+    assert!(fake.log().is_empty());
+    assert_eq!(handle.status().await.unwrap(), None);
+    request(&handle, 1, &[1, 2]).await.unwrap();
+    assert!(fake.log().contains(&"start 2".into()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn quiet_peers_are_not_called_offline() {
+    let (handle, fake, _task) = started(&[1, 2, 3]).await;
+    fake.link(2, Link::Offline);
+    fake.link(3, Link::Direct);
+    let links = || async {
+        let status = handle.status().await.unwrap().unwrap();
+        [status.peers[0].link, status.peers[1].link]
+    };
+    assert_eq!(links().await, [Link::Offline, Link::Direct], "no relay");
+    fake.with(|w| w.links.relay_connected = true);
+    assert_eq!(links().await, [Link::Idle, Link::Direct]);
+
+    // With keepalives through the relay, one that is on would be connected
+    let settings = Settings {
+        direct: Direct::Always,
+        ..Default::default()
+    };
+    request_with(&handle, 1, &[1, 2, 3], settings.features())
+        .await
+        .unwrap();
+    assert_eq!(links().await, [Link::Offline, Link::Direct]);
 }

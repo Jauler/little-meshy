@@ -30,8 +30,9 @@ pub enum Provider {
     Upnp,
 }
 
+/// Names it doesn't know are ignored, or a newer hub couldn't talk to older devices
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Settings {
     pub direct: Direct,
@@ -47,7 +48,7 @@ pub struct Settings {
     pub idle_bytes_per_sec: u32,
     pub idle_timeout_secs: u32,
     pub keepalive_direct_secs: u32,
-    /// 0 turns it off
+    /// 0 turns it off, unless direct paths are always wanted
     pub keepalive_relayed_secs: u32,
     /// 0 turns it off
     pub keepalive_stun_secs: u32,
@@ -58,6 +59,14 @@ pub struct Settings {
     #[cfg_attr(feature = "ts", ts(type = "Record<string, unknown>"))]
     pub extra: Map<String, Value>,
 }
+
+/// libtelio looks for a direct path only once it has a connection through the relay, and
+/// without traffic it takes a keepalive to make one.
+const FIRST_CONTACT_SECS: u32 = 25;
+
+/// What a direct path carries per keepalive interval without any use: libtelio pings from
+/// both ends, 4 packets of 128 bytes, and WireGuard adds keepalives.
+const DIRECT_CHECK_BYTES: u32 = 600;
 
 /// Values in which a device differs, by the names in [`Settings`]
 pub type Overrides = Map<String, Value>;
@@ -89,14 +98,19 @@ impl Settings {
     pub fn with(&self, overrides: &Overrides) -> Result<Self, serde_json::Error> {
         let mut all = serde_json::to_value(self)?;
         for (name, value) in overrides {
+            if all.get(name).is_none() {
+                return Err(serde::de::Error::custom(format!(
+                    "there is no setting {name}"
+                )));
+            }
             all[name.as_str()] = value.clone();
         }
         serde_json::from_value(all)
     }
 
-    /// Tells versions of the settings apart, so that a device can say which ones it uses
+    /// Tells versions of the settings apart, so that a device can say which ones it uses.
+    /// Only for the hub, see [`Current::settings_id`](crate::hub::Current)
     pub fn id(&self) -> String {
-        // The same on both sides, as a device gets its settings from the hub as they are
         let digest = Sha256::digest(json!(self).to_string());
         digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
     }
@@ -140,6 +154,13 @@ impl Settings {
             let text = "it can't be more than the speed for going direct";
             problems.insert("idle_bytes_per_sec", text.into());
         }
+        // Otherwise a direct path keeps itself busy
+        let least = DIRECT_CHECK_BYTES.div_ceil(self.keepalive_direct_secs.max(1));
+        if self.direct == Direct::Busy && self.idle_bytes_per_sec < least {
+            let text = "the checks of a direct path alone are more than that. Use at least";
+            let or = "here, or check direct paths less often";
+            problems.insert("idle_bytes_per_sec", format!("{text} {least} {or}"));
+        }
         if self.providers.is_empty() && self.direct != Direct::Never {
             let text = "without any of these, no direct path can be found";
             problems.insert("providers", text.into());
@@ -151,6 +172,10 @@ impl Settings {
     /// so a device needs a new tunnel when they change.
     pub fn features(&self) -> Value {
         let or_off = |seconds: u32| (seconds > 0).then_some(seconds);
+        let relayed = match (self.direct, self.keepalive_relayed_secs) {
+            (Direct::Always, 0) => FIRST_CONTACT_SECS,
+            (_, seconds) => seconds,
+        };
         let direct = (self.direct != Direct::Never).then(|| {
             let on_demand = (self.direct == Direct::Busy).then(|| {
                 json!({
@@ -173,7 +198,7 @@ impl Settings {
                 "persistent_keepalive": {
                     "vpn": null,
                     "direct": self.keepalive_direct_secs,
-                    "proxying": or_off(self.keepalive_relayed_secs),
+                    "proxying": or_off(relayed),
                     "stun": or_off(self.keepalive_stun_secs),
                 },
                 "polling": { "wireguard_polling_period": self.wireguard_poll_ms },
@@ -243,7 +268,10 @@ mod tests {
                 direct,
                 ..Default::default()
             };
-            settings.features()["direct"].clone()
+            let features = settings.features();
+            let relayed = &features["wireguard"]["persistent_keepalive"]["proxying"];
+            assert_eq!(relayed.is_null(), direct != Direct::Always);
+            features["direct"].clone()
         };
         assert_eq!(of(Direct::Always)["on_demand"], Value::Null);
         assert_eq!(of(Direct::Always)["endpoint_interval_secs"], 120);
@@ -267,6 +295,9 @@ mod tests {
         for bad in [json!({"colour": 1}), json!({"poll_minutes": "often"})] {
             assert!(all.with(&overrides(bad)).is_err());
         }
+        // From a newer hub
+        let newer: Settings = serde_json::from_str(r#"{"colour": 1}"#).unwrap();
+        assert_eq!(newer, Settings::default());
     }
 
     #[test]
@@ -304,6 +335,21 @@ mod tests {
         assert_eq!(problems.len(), 12);
         assert_eq!(problems["poll_minutes"], "use a number from 1 to 60");
         assert!(problems["keepalive_relayed_secs"].ends_with("or turn it off"));
+    }
+
+    #[test]
+    fn a_direct_path_must_be_able_to_get_quiet() {
+        let mut settings = Settings {
+            keepalive_direct_secs: 5,
+            ..Default::default()
+        };
+        let problem = &settings.problems()["idle_bytes_per_sec"];
+        assert!(problem.contains("at least 120 here"), "{problem}");
+        settings.idle_bytes_per_sec = 120;
+        assert!(settings.problems().is_empty());
+        settings.idle_bytes_per_sec = 0;
+        settings.direct = Direct::Always;
+        assert!(settings.problems().is_empty(), "not needed then");
     }
 
     #[test]

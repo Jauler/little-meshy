@@ -1,0 +1,214 @@
+use std::collections::VecDeque;
+
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+use tokio::time::Instant;
+
+use super::*;
+use crate::config::tests::{network, secret};
+use crate::engine::tests::{spawn, Fake};
+use crate::settings::Settings;
+
+type Reply = Result<Answer, HubError>;
+
+/// Answers what a test prepared, and `Unchanged` after that
+#[derive(Clone)]
+struct FakeHub {
+    replies: Arc<Mutex<VecDeque<Reply>>>,
+    calls: mpsc::UnboundedSender<Call>,
+}
+
+#[derive(Debug, PartialEq)]
+enum Call {
+    Network(Option<String>),
+    Report(Report),
+}
+
+impl Hub for FakeHub {
+    async fn network(&mut self, etag: Option<&str>) -> Reply {
+        // The test may not listen any more
+        let _ = self.calls.send(Call::Network(etag.map(Into::into)));
+        let reply = self.replies.lock().unwrap().pop_front();
+        reply.unwrap_or(Ok(Answer::Unchanged))
+    }
+    async fn report(&mut self, report: &Report) -> Result<(), HubError> {
+        let _ = self.calls.send(Call::Report(report.clone()));
+        Ok(())
+    }
+}
+
+struct Test {
+    engine: Handle,
+    os: Fake,
+    contact: Contact,
+    hub: FakeHub,
+    calls: mpsc::UnboundedReceiver<Call>,
+    saved: Arc<Mutex<Vec<Current>>>,
+    _tasks: [JoinHandle<()>; 2],
+}
+
+fn start(saved: Option<Current>, replies: impl IntoIterator<Item = Reply>) -> Test {
+    let (engine, os, task) = spawn();
+    let (sender, calls) = mpsc::unbounded_channel();
+    let hub = FakeHub {
+        replies: Arc::new(Mutex::new(replies.into_iter().collect())),
+        calls: sender,
+    };
+    let contact = Contact::default();
+    let store = Arc::new(Mutex::new(vec![]));
+    let save = {
+        let store = store.clone();
+        move |current: &Current| store.lock().unwrap().push(current.clone())
+    };
+    let (handle, contact2) = (engine.clone(), contact.clone());
+    let member = run(hub.clone(), secret(1), saved, handle, contact2, save);
+    Test {
+        engine,
+        os,
+        contact,
+        hub,
+        calls,
+        saved: store,
+        _tasks: [task, tokio::spawn(member)],
+    }
+}
+
+impl Test {
+    async fn next(&mut self) -> Call {
+        self.calls.recv().await.unwrap()
+    }
+
+    /// How long it takes until the hub is asked again
+    async fn pause(&mut self) -> Duration {
+        let start = Instant::now();
+        while !matches!(self.next().await, Call::Network(_)) {}
+        start.elapsed()
+    }
+}
+
+fn current(nodes: &[u8], extra: serde_json::Value) -> Current {
+    let settings = Settings {
+        poll_minutes: 15,
+        extra: serde_json::from_value(extra).unwrap(),
+        ..Default::default()
+    };
+    Current {
+        mesh: network(nodes).mesh_for(&secret(nodes[0]).public()).unwrap(),
+        settings_id: settings.id(),
+        settings,
+    }
+}
+
+fn changed(current: &Current) -> Reply {
+    Ok(Answer::Changed {
+        current: Box::new(current.clone()),
+        etag: Some("v1".into()),
+    })
+}
+
+fn report(current: &Current, problem: Option<&str>) -> Call {
+    Call::Report(Report {
+        settings: current.settings_id.clone(),
+        problem: problem.map(Into::into),
+    })
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_network_is_used_saved_and_reported() {
+    let wanted = current(&[1, 2], serde_json::json!({}));
+    let mut test = start(None, [changed(&wanted)]);
+    assert_eq!(test.next().await, Call::Network(None));
+    assert_eq!(test.next().await, report(&wanted, None));
+    let status = test.engine.status().await.unwrap().unwrap();
+    assert_eq!(status.peers[0].name, "n2");
+    assert_eq!(*test.saved.lock().unwrap(), std::slice::from_ref(&wanted));
+
+    // The hub decides how often
+    assert_eq!(test.pause().await, Duration::from_secs(15 * 60));
+    assert_eq!(test.next().await, report(&wanted, None), "said again");
+    test.contact.refresh();
+    let start = Instant::now();
+    assert_eq!(test.next().await, Call::Network(Some("v1".into())));
+    assert!(start.elapsed() < Duration::from_secs(1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_network_from_last_time_works_without_the_hub() {
+    let saved = current(&[1, 2], serde_json::json!({}));
+    let down = || Err(HubError::Other("no route".into()));
+    let mut test = start(Some(saved.clone()), [down(), down(), down(), down()]);
+    assert_eq!(test.next().await, Call::Network(None));
+    assert!(test.os.log().contains(&"mesh n2".into()));
+    let mut pauses = vec![];
+    for _ in 0..3 {
+        pauses.push(test.pause().await.as_secs());
+        assert_eq!(test.contact.problem().as_deref(), Some("no route"));
+    }
+    assert_eq!(pauses, [10, 20, 40]);
+
+    // It answers again, with what is in use already
+    test.hub.replies.lock().unwrap().push_back(changed(&saved));
+    test.pause().await;
+    assert_eq!(test.next().await, report(&saved, None));
+    assert_eq!(test.contact.problem(), None);
+    assert!(test.os.log().is_empty());
+    assert!(test.saved.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_saved_network_of_another_key_is_not_used() {
+    let mut test = start(Some(current(&[2, 1], serde_json::json!({}))), []);
+    test.next().await;
+    assert_eq!(test.engine.status().await.unwrap(), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn pauses_never_get_longer_than_the_interval() {
+    let down = std::iter::repeat_with(|| Err(HubError::NotMember)).take(20);
+    let mut test = start(None, down);
+    test.next().await;
+    for _ in 0..19 {
+        assert!(test.pause().await <= Duration::from_secs(300));
+    }
+    let problem = test.contact.problem().unwrap();
+    assert!(problem.contains("isn't a member"), "{problem}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn settings_that_do_not_work_are_reported() {
+    let bad = current(&[1, 2], serde_json::json!({"bad": true}));
+    let mut test = start(None, [changed(&bad)]);
+    test.next().await;
+    assert_eq!(test.next().await, report(&bad, Some("bad features")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_is_reported_before_the_tunnel_runs() {
+    let wanted = current(&[1, 2], serde_json::json!({}));
+    let mut test = start(None, [changed(&wanted)]);
+    test.os.fail(&["open"]);
+    test.next().await;
+    sleep(Duration::from_secs(60)).await;
+    test.os.fail(&[]);
+    assert_eq!(test.next().await, Call::Network(Some("v1".into())));
+    assert_eq!(test.next().await, report(&wanted, None));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_for_another_device_is_not_used() {
+    let mut test = start(None, [changed(&current(&[2, 1], serde_json::json!({})))]);
+    test.next().await;
+    sleep(Duration::from_secs(1)).await;
+    assert!(test.contact.problem().unwrap().contains("another device"));
+    assert_eq!(test.engine.status().await.unwrap(), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn it_ends_with_the_engine() {
+    for saved in [None, Some(current(&[1, 2], serde_json::json!({})))] {
+        let (engine, inbox) = crate::engine::queue();
+        drop(inbox);
+        let hub = start(None, []).hub;
+        run(hub, secret(1), saved, engine, Contact::default(), |_| {}).await;
+    }
+}

@@ -4,15 +4,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::Parser;
-use meshy_core::control::{Request, Response};
-use meshy_core::engine::{self, Handle, Trigger};
+use meshy_client::{Session, State};
+use meshy_core::control::{Request, Response, Token};
+use meshy_core::engine::{self, Trigger};
 use meshy_core::Cause;
 use meshy_telio::Telio;
 use meshyd::linux::Linux;
-use meshyd::settings::{NodeFiles, Settings, SocketPath};
-use meshyd::socket;
+use meshyd::settings::{Settings, SocketPath, StateFolder};
+use meshyd::socket::{self, Asker};
 use tokio::signal::unix::{signal, SignalKind};
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info};
 use tracing_subscriber::EnvFilter;
 
 /// The little-meshy daemon. Runs in the foreground and logs to stderr.
@@ -20,7 +21,7 @@ use tracing_subscriber::EnvFilter;
 #[command(version)]
 struct Args {
     #[command(flatten)]
-    files: NodeFiles,
+    state: StateFolder,
     #[command(flatten)]
     socket: SocketPath,
     /// Settings of this machine, by default /etc/meshy/meshyd.toml if it exists
@@ -63,55 +64,32 @@ fn main() -> std::process::ExitCode {
     }
 }
 
-struct Daemon {
-    engine: Handle,
-    files: NodeFiles,
-    config: Option<PathBuf>,
-    settings: Settings,
-}
-
-impl Daemon {
-    /// Reads the files and requests what they say. Returns what couldn't be done yet.
-    async fn load(&self) -> Result<Vec<String>, Cause> {
-        let network = self.files.read_network()?;
-        let key = self.files.read_key()?;
-        let settings = Settings::read(self.config.as_deref())?;
-        let mut problems = self.engine.request(key, &network).await?;
-        if settings != self.settings {
-            warn!("the settings changed, which only takes effect after a restart");
-            problems.push("restart meshyd to apply the changed settings".into());
+async fn answer(session: &Session, asker: Asker, request: Request) -> Response {
+    let result = match request {
+        Request::Join(_) | Request::Leave { .. } if asker != Asker::Owner => {
+            Err("only root can change which network this device is in".into())
         }
-        Ok(problems)
-    }
-
-    async fn reload(&self) -> Response {
-        match self.load().await {
-            Ok(problems) => {
-                info!("files read again");
-                Response::Reloaded(problems)
-            }
-            Err(e) => {
-                warn!("keeping the previous network: {e}");
-                Response::Error(e.to_string())
-            }
+        Request::Join(Token(invite)) => session.join(&invite).await.map(Response::Joined),
+        Request::Leave { force } => session.leave(force).await.map(|()| Response::Done),
+        Request::Refresh => {
+            session.refresh();
+            Ok(Response::Done)
         }
-    }
-
-    async fn answer(&self, request: Request) -> Response {
-        match request {
-            Request::Reload => self.reload().await,
-            Request::Status => match self.engine.status().await {
-                Ok(Some(status)) => Response::Status(status),
-                Ok(None) => Response::Error("meshyd is still starting".into()),
-                Err(e) => Response::Error(e.to_string()),
-            },
-        }
-    }
+        Request::Status => match session.status().await {
+            Ok(Some(status)) => Ok(Response::Status(status)),
+            Ok(None) => Err(session.problem().await.into()),
+            Err(e) => Err(e.into()),
+        },
+    };
+    result.unwrap_or_else(|e| {
+        debug!("refused: {e}");
+        Response::Error(e.to_string())
+    })
 }
 
 #[tokio::main]
 async fn run(args: Args, settings: Settings) -> Result<(), Cause> {
-    debug!(files = ?args.files, ?settings, "starting");
+    debug!(state = ?args.state, ?settings, "starting");
     let socket_path = args.socket.socket;
     let listener = socket::listen(&socket_path)
         .map_err(|e| format!("can't listen on {}: {e}", socket_path.display()))?;
@@ -123,27 +101,23 @@ async fn run(args: Args, settings: Settings) -> Result<(), Cause> {
     let handle = engine.clone();
     let telio = Telio::new(move || handle.wake(Trigger::LinksChanged), None)?;
     let handle = engine.clone();
-    let linux = Linux::new(settings.clone(), move || handle.wake(Trigger::OsChanged))?;
+    let linux = Linux::new(settings, move || handle.wake(Trigger::OsChanged))?;
     let mut running = tokio::spawn(engine::run(inbox, telio, linux));
 
-    let daemon = Arc::new(Daemon {
-        engine,
-        files: args.files,
-        config: args.config,
-        settings,
-    });
-    let server = daemon.clone();
-    let server = tokio::spawn(socket::serve(listener, move |request| {
-        let daemon = server.clone();
-        async move { daemon.answer(request).await }
+    // A state that can't be read is fatal, instead of looking like there is none
+    let session = Arc::new(Session::new(engine.clone(), State::new(args.state.state)).await?);
+    let for_server = session.clone();
+    let server = tokio::spawn(socket::serve(listener, move |asker, request| {
+        let session = for_server.clone();
+        async move { answer(&session, asker, request).await }
     }));
 
-    // Files that can't be used are fatal now, but not on a later reload
-    let mut result = daemon.load().await.map(|_| ());
+    let mut result = Ok(());
     while result.is_ok() {
         tokio::select! {
             _ = hangup.recv() => {
-                daemon.reload().await;
+                info!("asked to refresh by a signal");
+                session.refresh();
             }
             _ = terminate.recv() => break,
             _ = interrupt.recv() => break,
@@ -155,7 +129,7 @@ async fn run(args: Args, settings: Settings) -> Result<(), Cause> {
     }
 
     server.abort();
-    daemon.engine.stop();
+    engine.stop();
     if !running.is_finished() {
         running.await?;
     }

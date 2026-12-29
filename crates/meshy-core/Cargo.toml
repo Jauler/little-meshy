@@ -21,7 +21,6 @@ sha2 = "0.11"
 subtle = "2.6"
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
-toml = "1.2"
 tracing.workspace = true
 ts-rs = { workspace = true, optional = true }
 x25519-dalek = { version = "2.0.1", features = ["static_secrets"] }

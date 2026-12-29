@@ -11,6 +11,11 @@ stays on, not by packets or bytes. Wi-Fi has almost no such tail.
 Traffic sent by other nodes wakes the phone just as much, so settings only help when
 **all** nodes use them.
 
+Devices get these settings from [the hub](hub.md), and they are its defaults. `Settings` in
+meshy-core turns them into the features below. With direct paths "always", it adds a
+keepalive through the relay: libtelio looks for a direct path only once a peer is connected,
+and without traffic nothing else connects it (seen in E2E).
+
 ## Measured
 
 Tested in a lab on Linux: one "phone" and three online peers, all idle, with a 10 s
@@ -123,7 +128,9 @@ Why it is like this:
 - **Verified direct addresses of quiet peers are dropped.** Otherwise the next upgrade
   could use an outdated one, and lose traffic until that is noticed.
 - **Keepalives, handshakes and pings need no special handling.** They stay below the
-  idle limit. Rejected: recognizing them by size, because a TCP SYN looks like a
+  idle limit, as long as direct paths aren't checked too often: with `direct: 5` they make
+  100 B/s, and the path stays open forever (tested). The hub refuses such settings.
+  Rejected: recognizing them by size, because a TCP SYN looks like a
   handshake with neptun.
 - **Rejected: any packet as the trigger.** One small message every 30 s would keep the
   path open forever.

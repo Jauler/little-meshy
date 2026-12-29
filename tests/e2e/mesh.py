@@ -1,14 +1,11 @@
 """Nodes in containers, and what the tests do with them."""
 
 import json
-import os
 import subprocess
 import time
 from pathlib import Path
 
 HERE = Path(__file__).parent
-RELAY = '[[relay]]\nhost = "10.77.0.2"\nip = "10.77.0.2"\nport = 8765\ntls = false\n'
-
 
 def run(*command, check=True, timeout=30, **options):
     result = subprocess.run(
@@ -18,11 +15,10 @@ def run(*command, check=True, timeout=30, **options):
     return result
 
 
-def compose(etc, *arguments):
-    environment = os.environ | {"MESHY_ETC": str(etc)}
+def compose(*arguments):
     command = ["docker", "compose", "-f", HERE / "compose.yaml", *arguments]
     # Long enough to build the images the first time
-    return run(*command, env=environment, timeout=900)
+    return run(*command, timeout=900)
 
 
 def wait_until(condition, seconds, what):
@@ -35,32 +31,98 @@ def wait_until(condition, seconds, what):
     return time.monotonic() - start
 
 
-class Node:
-    def __init__(self, name, ip):
-        self.name, self.ip = name, ip
+class Container:
+    def __init__(self, name):
+        self.name = name
         self.container = f"meshy-e2e-{name}-1"
-        self.block = None
 
     def __repr__(self):
         return self.name
 
     def run(self, command, check=True):
-        return run("docker", "exec", self.container, "sh", "-c", command, check=check)
+        return run("docker", "exec", self.container, "sh", "-c", command, check=check, timeout=60)
 
-    def init(self):
-        self.block = self.run(f"meshy init --name {self.name} --ip {self.ip}").stdout
+    def log(self):
+        return self.run("cat /tmp/log", check=False).stdout
+
+    def kill(self, program, signal="TERM"):
+        self.run(f"pkill -{signal} -x {program}", check=False)
+        gone = lambda: self.run(f"pgrep -x {program}", check=False).returncode != 0
+        wait_until(gone, 10, f"{program} on {self} stops")
+
+
+class Hub(Container):
+    """Hands out the network and relays"""
+
+    CONFIG = r"""
+url = \"http://10.77.0.2:8080\"
+public_ip = \"10.77.0.2\"
+listen = \"0.0.0.0:8080\"
+allow_http = true
+log = \"debug\"
+"""
+    # Direct paths all the time, and quick to notice a dead one
+    SETTINGS = {"direct": "always", "providers": ["local"], "endpoint_interval_secs": 5,
+                "keepalive_direct_secs": 5,
+                "keepalive_relayed_secs": 5, "poll_minutes": 1}
+
+    def start(self):
+        self.run(f'printf "{self.CONFIG}" > /tmp/hub.toml')
+        self.run("meshy-hub run --config /tmp/hub.toml 2>> /tmp/log & sleep 0.1")
+        answers = lambda: self.run("meshy-hub list", check=False).returncode == 0
+        wait_until(answers, 10, "the hub answers")
+
+    def stop(self):
+        self.kill("meshy-hub")
+
+    def invite(self, name):
+        return self.run(f"meshy-hub invite {name}").stdout.strip()
+
+    def remove(self, node):
+        self.run(f"meshy-hub remove {node.name}")
+
+    def member(self, node):
+        members = json.loads(self.run("meshy-hub list --json").stdout)["members"]
+        return next((m for m in members if m["name"] == node.name), None)
+
+    def put(self, path, value):
+        self.run(f"curl -sS --fail-with-body --unix-socket /run/meshy-hub.sock -X PUT "
+                 f"-H 'content-type: application/json' -d '{json.dumps(value)}' "
+                 f"http://hub/v1/{path}")
+
+    def set(self, **values):
+        """Settings for all"""
+        self.put("settings", self.SETTINGS | values)
+
+    def set_for(self, node, **values):
+        """What a node does differently"""
+        key = self.member(node)["key"].translate({43: "-", 47: "_", 61: None})
+        self.put(f"members/{key}/settings", values)
+
+    def applied(self, node):
+        return self.member(node)["applied"]
+
+
+class Node(Container):
+    ip = None
 
     def start(self):
         adapter = self.name.rstrip("0123456789")
         self.run(f"echo 'adapter = \"{adapter}\"' > /tmp/meshyd.toml")
         log = "debug,telio=debug,neptun=info"
         self.run(f"meshyd --config /tmp/meshyd.toml --log {log} 2>> /tmp/log & sleep 0.1")
-        wait_until(lambda: self.status() is not None, 10, f"meshyd on {self} answers")
+        answers = lambda: "isn't running" not in self.run("meshy status", check=False).stderr
+        wait_until(answers, 10, f"meshyd on {self} answers")
 
     def stop(self, signal="TERM"):
-        self.run(f"pkill -{signal} -x meshyd", check=False)
-        gone = lambda: self.run("pgrep -x meshyd", check=False).returncode != 0
-        wait_until(gone, 10, f"meshyd on {self} stops")
+        self.kill("meshyd", signal)
+
+    def join(self, hub):
+        self.run(f"echo {hub.invite(self.name)} | meshy join")
+        self.ip = hub.member(self)["ip"]
+
+    def refresh(self):
+        self.run("meshy refresh")
 
     def status(self):
         result = self.run("meshy status --json", check=False)
@@ -75,14 +137,12 @@ class Node:
         command = f"ping -c {count} -i 0.2 -W 2 {peer.ip}"
         return self.run(command, check=False).returncode == 0
 
-    def log(self):
-        return self.run("cat /tmp/log", check=False).stdout
-
 
 class Phone(Node):
     """The Android app in an emulator. Commands run inside the emulated phone."""
 
     APP = "lt.meshy.app.debug"
+    asked = 0
 
     def adb(self, *arguments, check=True):
         return run("docker", "exec", self.container, "adb", *arguments, check=check)
@@ -104,15 +164,13 @@ class Phone(Node):
         self.adb("install", "/apk/app-debug.apk")
         self.run(f"appops set {self.APP} ACTIVATE_VPN allow")
 
-    def init(self):
-        self.app("entry", name=self.name, ip=self.ip)
-        read = f"run-as {self.APP} cat files/entry.toml"
-        wait_until(lambda: self.run(read, check=False).returncode == 0, 10, "the entry is written")
-        self.block = self.run(read).stdout
+    def join(self, hub):
+        self.app("join", invite=hub.invite(self.name))
+        wait_until(lambda: hub.member(self), 20, "the phone joins")
+        self.ip = hub.member(self)["ip"]
 
-    def import_network(self):
-        self.adb("push", "/etc/meshy/network.toml", "/data/local/tmp/network.toml")
-        self.run(f"run-as {self.APP} cp /data/local/tmp/network.toml files/network.toml")
+    def refresh(self):
+        self.app("on")
 
     def start(self):
         self.app("on")
@@ -126,19 +184,13 @@ class Phone(Node):
         return self.ip in self.run("ip -4 addr show", check=False).stdout
 
     def link(self, peer):
-        lines = [l for l in self.log().splitlines() if f"connection changed peer={peer.name} " in l]
-        return lines[-1].split("link=")[1].split()[0] if lines else None
+        """Its own view, like Node.link"""
+        self.asked += 1
+        self.app("status", id=self.asked)
+        read = lambda: self.run(f"run-as {self.APP} cat files/status", check=False).stdout.split("\n")
+        wait_until(lambda: read()[0].strip() == str(self.asked), 10, "the app tells its status")
+        links = dict(line.split() for line in read()[1:] if line.strip())
+        return links[peer.name].lower() if peer.name in links else None
 
     def log(self):
         return self.adb("logcat", "-d", "-s", "meshy:*", "AndroidRuntime:E", check=False).stdout
-
-
-class Network:
-    """The network file all nodes share"""
-
-    def __init__(self, etc):
-        self.file = etc / "network.toml"
-
-    def write(self, nodes):
-        # In place, because the containers have the folder mounted
-        self.file.write_text("".join(n.block for n in nodes) + RELAY)

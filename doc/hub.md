@@ -3,10 +3,8 @@
 `meshy-hub` keeps the list of members and hands it out, and relays packets between members
 that have no direct path. It runs on a public server, behind nginx.
 
-Status: the API, the relay, the command line and the web page are implemented. **Nodes don't
-use it yet**, they still read `network.toml`. Missing: `meshy join` and joining in the app,
-answering STUN ([stun.md](stun.md)), traffic and paths on the web page, and a setup for the
-server.
+Status: it works, with `meshyd` and the app. Missing: answering STUN ([stun.md](stun.md)),
+traffic and paths on the web page, and a package or setup for the server.
 
 ## Trying it
 
@@ -47,6 +45,32 @@ What is said is in `meshy_core::hub`, for devices and hub alike, so both use the
 - **If the answer gets lost**, sending the request again gives `409`, and the device can go
   on as a member.
 - The hub only stores a hash of the secret.
+
+The token is also a link, `meshy://join/<token>`, which is what the QR code holds. So a
+phone's own camera opens the app and we need no scanner. Any website can open such a link
+too, therefore the app asks first and never replaces a network it is in.
+
+## On the device
+
+`meshy-client` holds what `meshyd` and the app share: HTTP, and the state folder. The loop
+is `member.rs` in core.
+
+| File | Content |
+|---|---|
+| `key` | The private key. Stays when leaving |
+| `hub.json` | The hub's URL and public key. Exists only while joined |
+| `network.json` | The last answer, for starting while the hub is down |
+
+- **The hub isn't needed to run.** Without it, everything continues with the last network,
+  also after a restart. Only changes are missed.
+- **`401` doesn't remove anything on the device.** It keeps the last network and says that it
+  isn't a member any more. The others drop it, so it reaches nobody, and a broken hub can't
+  make devices forget it.
+- **The device reports which settings it uses, or why not**, with every request for changes.
+  The hub doesn't store that.
+- `meshyd` runs without being joined, and waits. Only root and its own user may join or leave.
+- **Unknown settings are ignored by devices** but refused by the hub. Otherwise a newer hub
+  would cut off older devices.
 
 ## Requests by members
 
@@ -155,9 +179,8 @@ location /admin {
 
 ## Tested
 
-By hand, with nginx and `meshyd` in containers. Not an automatic test yet: the E2E tests
-still use `derper` until nodes can join a hub. The joining was done by a separate
-implementation in Python, which confirms the description above.
+The E2E tests use it for everything: joining, leaving, removal, settings, a hub that is down,
+relaying. By hand, with nginx and `meshyd` in containers:
 
 - Two nodes that can't reach each other directly: no pings lost, about 1 ms added, and 144
   to 203 Mbit/s with debug builds. `derper` reached 89 in the same setup, but other tests
@@ -169,4 +192,4 @@ implementation in Python, which confirms the description above.
 - The web page in Chromium, by hand with a script: every button, both colour schemes, widths
   of 390 and 1280 pixels, and the QR code with another reader. It has no automatic tests.
 
-Not tested: TLS in nginx, the password in front of the web page, real networks, a real phone.
+Not tested: TLS in nginx, the password in front of the web page, real networks, a real phone with its camera.

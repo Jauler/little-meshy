@@ -1,6 +1,6 @@
 Things to maybe do. One per line, newest at the bottom. Delete when done or dropped.
 
-- Hub: joining from meshyd and the app, then E2E tests against it instead of derper, STUN, setup for the server (doc/hub.md, doc/stun.md)
+- Hub: STUN, and a package or setup for the server (doc/hub.md, doc/stun.md)
 - Hub: a "changed" message through the mesh instead of asking every 5 minutes
 - Install meshyd on a real machine with the Debian package
 - LAN routing in meshy-core and meshyd (doc/lan-routing.md)

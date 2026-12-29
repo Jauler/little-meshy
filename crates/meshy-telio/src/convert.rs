@@ -2,24 +2,21 @@
 
 use std::collections::HashSet;
 
+use serde::Deserialize;
+use serde_json::Value;
+
 use telio_core::crypto::PublicKey;
 use telio_core::telio_model::config::{Config, Peer, PeerBase, RelayState, Server};
-use telio_core::telio_model::features::{EndpointProvider, FeatureDirect, Features, PathType};
+use telio_core::telio_model::features::{Features, PathType};
 use telio_core::telio_model::mesh;
 
 use meshy_core::config::{Mesh, Node, Relay};
 use meshy_core::status::Link;
 use meshy_core::transport;
 
-pub fn features() -> Features {
-    Features {
-        // No STUN: it needs a server that answers through WireGuard, which derper doesn't
-        direct: Some(FeatureDirect {
-            providers: Some([EndpointProvider::Local, EndpointProvider::Upnp].into()),
-            ..Default::default()
-        }),
-        ..Default::default()
-    }
+/// libtelio ignores names it doesn't know, so a wrong one has no effect
+pub fn features(features: &Value) -> Result<Features, serde_json::Error> {
+    Features::deserialize(features)
 }
 
 pub fn config(mesh: &Mesh) -> Config {
@@ -118,6 +115,7 @@ impl ConnectedRelays {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meshy_core::settings::{Direct, Settings};
 
     fn node(n: u8) -> Node {
         Node {
@@ -134,6 +132,43 @@ mod tests {
             port: 8765,
             tls,
         }
+    }
+
+    /// Everything in `ours` is also in `theirs`
+    fn assert_contains(theirs: &Value, ours: &Value, path: &str) {
+        match ours {
+            Value::Object(ours) => {
+                for (name, value) in ours {
+                    let theirs = theirs.get(name);
+                    let path = format!("{path}.{name}");
+                    let theirs = theirs.unwrap_or_else(|| panic!("libtelio has no {path}"));
+                    assert_contains(theirs, value, &path);
+                }
+            }
+            Value::Array(ours) => {
+                let theirs = theirs.as_array().unwrap();
+                assert_eq!(theirs.len(), ours.len(), "{path}");
+                assert!(ours.iter().all(|o| theirs.contains(o)), "{path}");
+            }
+            ours => assert_eq!(theirs, ours, "{path}"),
+        }
+    }
+
+    #[test]
+    fn libtelio_knows_all_our_settings() {
+        for direct in [Direct::Busy, Direct::Always, Direct::Never] {
+            let ours = Settings {
+                direct,
+                keepalive_relayed_secs: 25,
+                multicast: true,
+                ..Default::default()
+            };
+            let ours = ours.features();
+            let theirs = features(&ours).unwrap();
+            let theirs = serde_json::to_value(theirs).unwrap();
+            assert_contains(&theirs, &ours, "");
+        }
+        assert!(features(&serde_json::json!({"wireguard": 5})).is_err());
     }
 
     #[test]

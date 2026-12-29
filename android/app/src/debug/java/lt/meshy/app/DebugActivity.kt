@@ -5,11 +5,13 @@ import android.net.VpnService
 import android.os.Bundle
 import android.util.Log
 import java.io.File
-import uniffi.meshy_android.nodeBlock
+import kotlin.concurrent.thread
+import uniffi.meshy_android.MeshException
+import uniffi.meshy_android.join
 
 /**
- * For tests, which prepare the files with `run-as`. An activity, because Android doesn't
- * let background apps start services. `--es do on|off|entry`
+ * For tests. An activity, because Android doesn't let background apps start services.
+ * `--es do on|off|join|status`
  */
 class DebugActivity : Activity() {
     override fun onCreate(saved: Bundle?) {
@@ -21,13 +23,22 @@ class DebugActivity : Activity() {
                 MeshVpnService.start(this)
             }
             "off" -> MeshVpnService.stop(this)
-            "entry" -> File(filesDir, "entry.toml").writeText(
-                nodeBlock(
-                    intent.getStringExtra("name")!!,
-                    intent.getStringExtra("ip")!!,
-                    Store(filesDir).key,
-                )
-            )
+            "join" -> thread {
+                try {
+                    val member = join(filesDir.path, intent.getStringExtra("invite")!!)
+                    Log.i("meshy", "test joined as ${member.name}")
+                } catch (e: MeshException.Failed) {
+                    Log.e("meshy", "test can't join: ${e.reason}")
+                }
+            }
+            // Not in the log, as Android drops lines when there are many
+            "status" -> thread {
+                val peers = MeshVpnService.status()?.peers.orEmpty()
+                val lines = listOf(intent.getStringExtra("id")) + peers.map { "${it.name} ${it.link}" }
+                val file = File(filesDir, "status.new")
+                file.writeText(lines.joinToString("\n"))
+                file.renameTo(File(filesDir, "status"))
+            }
             else -> Log.e("meshy", "unknown debug command $what")
         }
         finish()

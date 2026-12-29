@@ -373,7 +373,9 @@ export function SettingsForm({ all, member, members, refresh }: Props) {
             {number(
               "keepalive_relayed_secs",
               "Paths through the relay",
-              "Not needed, and it wakes phones.",
+              values.direct === "always"
+                ? "When off, it’s 25 seconds, as direct paths start through the relay."
+                : "Not needed, and it wakes phones.",
               "wireguard.persistent_keepalive.proxying",
               "seconds",
               true,

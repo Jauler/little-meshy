@@ -1,14 +1,14 @@
 # Architecture
 
-Status: the MVP is implemented. Linux and Android nodes that share a hand-written network
-file reach each other's mesh IPs. Services and capabilities below are decided, not built.
+Status: Linux and Android nodes join a hub and reach each other's mesh IPs. Services and capabilities below are decided, not built.
 
 ## Crates
 
 | Crate | What it is |
 |---|---|
-| `meshy-core` | Network file, keys, the engine, what is said to the hub. Knows libtelio and the OS only as traits |
+| `meshy-core` | Keys, settings, the engine, asking the hub, what is said to the hub. Knows libtelio and the OS only as traits |
 | `meshy-telio` | Implements core's `Transport` with libtelio. Only translates |
+| `meshy-client` | HTTP to the hub and the state folder, for `meshyd` and `meshy-android` |
 | `meshyd` | Linux layer, daemon `meshyd` and command line tool `meshy` |
 | `meshy-android` | What the Kotlin app in `android/` calls, through UniFFI |
 | `meshy-hub` | Runs on a public server, keeps the members and relays between them, see [hub.md](hub.md) |
@@ -23,7 +23,7 @@ exception from full coverage.
    tunnel, addresses, routes, firewall, NAT, clipboard, file access
         | capabilities, events            ^ wanted OS state
         v                                 |
- meshy-core       runs libtelio, identity, network file, services (files, clipboard...)
+ meshy-core       runs libtelio, membership, services (files, clipboard...)
         | whole mesh config               ^ peer states
         v                                 |
  libtelio         network transport: WireGuard, direct paths, relays
@@ -77,18 +77,21 @@ locks. Not obvious from the code:
 - **The OS layer may return a new tunnel at any time.** Android can only replace tunnels.
   Linux does it when the interface was deleted; libtelio can't take a new one there, so
   the engine starts everything again. That costs about 10 s and is rare.
+- **libtelio's features are part of the requested state.** It only takes them at the start,
+  so different ones need a new tunnel, which interrupts connections. If libtelio refuses
+  them, the engine goes back to the last ones that worked and says so in the status.
 - **A panic ends the process** (`panic = "abort"`). A panic in a libtelio thread once left
   a daemon that kept retrying without a chance. A restart cleans up and works.
 
-## The network file
+## The network
 
-- The same file on all machines. A node finds itself by its key, so there is nothing to
-  adapt per machine.
+- It comes from [the hub](hub.md), the same for all. A node finds itself by its key.
 - **Relays have no key in it.** libtelio accepts any key a relay presents (read in
   `exchange_keys` in `telio-relay/src/derp/proto.rs`, and seen in a test with a wrong one).
   A relay sees who talks to whom and when, but no content.
-- "Offline" means no connection right now. libtelio keeps trying forever and calls that
-  "connecting", which says nothing to a user about a device that is off.
+- **"Offline" and "idle":** libtelio keeps trying forever and calls both "connecting".
+  Without keepalives through the relay, a quiet peer looks just like one that is off, so we
+  call it idle: the next packet tells. With them, it's offline.
 
 ## Tunnel creation
 

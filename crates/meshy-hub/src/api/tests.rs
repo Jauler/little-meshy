@@ -419,7 +419,11 @@ async fn members_get_their_settings_and_report_back() {
 
     let settings = |key| {
         let answer = test.device(Method::GET, "/v1/network", Some(key));
-        async { answer.await.json::<Current>().settings }
+        async {
+            let current = answer.await.json::<Current>();
+            assert_eq!(current.settings_id, current.settings.id());
+            current.settings
+        }
     };
     let of_phone = settings(&phone).await;
     assert_eq!(of_phone.poll_minutes, 15);
@@ -486,8 +490,10 @@ async fn drafts_of_settings_are_checked() {
     }
     check(Some([9; 32].into()), json!({})).await.failed(404);
     let bad = Some(json!({"poll_minutes": 0}));
-    let answer = test.admin(Method::PUT, "/v1/settings", bad.clone()).await;
-    answer.failed(400);
+    for bad in [bad.clone(), Some(json!({"colour": 1}))] {
+        let answer = test.admin(Method::PUT, "/v1/settings", bad).await;
+        answer.failed(400);
+    }
     let own = format!("/v1/members/{}/settings", phone.to_url());
     test.admin(Method::PUT, &own, bad).await.failed(400);
     let settings: Settings = test.admin(Method::GET, "/v1/settings", None).await.json();

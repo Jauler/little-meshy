@@ -3,6 +3,8 @@
 use std::future::Future;
 use std::net::SocketAddr;
 
+use serde_json::Value;
+
 use crate::config::Mesh;
 use crate::keys::{PublicKey, SecretKey};
 use crate::status::Link;
@@ -19,7 +21,7 @@ pub struct Peer {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Links {
     pub relay_connected: bool,
-    /// Peers that aren't listed are offline
+    /// Peers that aren't listed are offline. The engine decides which are only idle.
     pub peers: Vec<Peer>,
 }
 
@@ -27,9 +29,11 @@ pub trait Transport: Send + 'static {
     /// Same as the [`Os::Tunnel`](crate::os::Os::Tunnel) it's used with
     type Tunnel: Send;
 
+    /// `features` are the transport's own settings. They can't change while it runs.
     fn start(
         &mut self,
         key: &SecretKey,
+        features: &Value,
         tunnel: Self::Tunnel,
     ) -> impl Future<Output = Result<(), Cause>> + Send;
 

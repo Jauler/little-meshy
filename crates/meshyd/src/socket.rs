@@ -18,8 +18,8 @@ use tracing::{debug, info, warn};
 const GROUP: &str = "meshy";
 /// No request comes close to this size
 const MAX_REQUEST: u64 = 4096;
-/// Long enough for a reload, which waits for the engine
-const TIMEOUT: Duration = Duration::from_secs(20);
+/// Long enough for joining, which waits for the hub twice at most
+const TIMEOUT: Duration = Duration::from_secs(45);
 
 /// Fails if another daemon answers on this path, and replaces a file that a crash left
 pub fn listen(path: &Path) -> io::Result<UnixListener> {
@@ -38,7 +38,7 @@ pub fn listen(path: &Path) -> io::Result<UnixListener> {
         Err(e) => debug!(path = %path.display(), reason = %e, "no other daemon is running"),
     }
     let listener = UnixListener::bind(path)?;
-    // A reload only reads files that root chose, so the group can't gain anything by it
+    // The group can't change anything, see Asker
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     match nix::unistd::Group::from_name(GROUP) {
         Ok(Some(group)) => {
@@ -59,9 +59,28 @@ fn is_socket(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.file_type().is_socket())
 }
 
+/// Who sent a request
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asker {
+    /// Root, or the user that runs the daemon
+    Owner,
+    /// Anyone else who may use the socket
+    Other,
+}
+
+fn asker(stream: &UnixStream) -> io::Result<Asker> {
+    let user = stream.peer_cred()?.uid();
+    if user == 0 || user == nix::unistd::geteuid().as_raw() {
+        return Ok(Asker::Owner);
+    }
+    Ok(Asker::Other)
+}
+
 /// Answers requests until it's dropped
-pub async fn serve<F>(listener: UnixListener, answer: impl Fn(Request) -> F + Send + Sync + 'static)
-where
+pub async fn serve<F>(
+    listener: UnixListener,
+    answer: impl Fn(Asker, Request) -> F + Send + Sync + 'static,
+) where
     F: Future<Output = Response> + Send + 'static,
 {
     let answer = Arc::new(answer);
@@ -86,18 +105,22 @@ where
     }
 }
 
-async fn talk<F>(mut stream: UnixStream, answer: &(impl Fn(Request) -> F + Sync)) -> io::Result<()>
+async fn talk<F>(
+    mut stream: UnixStream,
+    answer: &(impl Fn(Asker, Request) -> F + Sync),
+) -> io::Result<()>
 where
     F: Future<Output = Response>,
 {
+    let asker = asker(&stream)?;
     let (reader, mut writer) = stream.split();
     let mut line = String::new();
     let mut reader = BufReader::new(reader.take(MAX_REQUEST));
     reader.read_line(&mut line).await?;
     let response = match serde_json::from_str(&line) {
         Ok(request) => {
-            debug!(?request, "request received");
-            answer(request).await
+            debug!(?request, ?asker, "request received");
+            answer(asker, request).await
         }
         Err(e) => {
             debug!(error = %e, "request not understood");
@@ -146,11 +169,11 @@ mod tests {
         let listener = listen(&path).unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
-        tokio::spawn(serve(listener, |request| async move {
-            Response::Error(format!("{request:?}"))
+        tokio::spawn(serve(listener, |asker, request| async move {
+            Response::Error(format!("{asker:?} {request:?}"))
         }));
-        for request in [Request::Status, Request::Reload] {
-            let expected = Response::Error(format!("{request:?}"));
+        for request in [Request::Status, Request::Refresh] {
+            let expected = Response::Error(format!("Owner {request:?}"));
             assert_eq!(ask_async(&path, request).await.unwrap(), expected);
         }
 

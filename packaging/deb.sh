@@ -33,7 +33,7 @@ Description: little-meshy, a peer-to-peer mesh VPN for personal use
  The daemon meshyd and the command line tool meshy.
 C
 
-# The service isn't enabled on installation, because the machine has to be set up first
+# The service isn't enabled on installation, because it only waits until the machine joins a hub
 cat > "$root/DEBIAN/postinst" <<'C'
 #!/bin/sh
 set -e

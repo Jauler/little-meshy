@@ -32,13 +32,25 @@ def test_it_recovers_when_the_network_was_gone(phone, mesh):
     assert_reachable(phone, mesh)
 
 
-def test_a_new_network_file_is_used(phone, mesh, network):
-    network.write([*mesh[:3], phone])
-    phone.import_network()
-    phone.start()
-    wait_until(lambda: not phone.pings(mesh[3], 1), 10, "the removed node is gone")
+def test_changes_at_the_hub_arrive(phone, mesh, hub):
+    mesh[3].run("meshy leave")
+    phone.refresh()
+    wait_until(lambda: phone.link(mesh[3]) is None, 10,
+               "the node that left is gone")
     assert phone.pings(mesh[0])
-    network.write([*mesh, phone])
-    phone.import_network()
-    phone.start()
+    mesh[3].join(hub)
+    phone.refresh()
+    for node in mesh[:3]:
+        node.refresh()
     assert_reachable(phone, mesh)
+
+
+def test_the_phone_uses_settings_from_the_hub(phone, mesh, hub):
+    hub.set_for(phone, direct="never")
+    phone.refresh()
+    wait_until(lambda: hub.applied(phone) == {"state": "applied"}, 30, "the hub knows")
+    wait_until(lambda: mesh[0].link(phone) == "relay", 40, "it only uses the relay")
+    assert_reachable(phone, mesh)
+    hub.set_for(phone)
+    phone.refresh()
+    wait_until(lambda: mesh[0].link(phone) == "direct", 60, "it connects directly again")

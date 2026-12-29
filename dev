@@ -56,7 +56,7 @@ tests() {
     # The network unshare gives them can't download anything
     in_container linux cargo fetch --locked --target x86_64-unknown-linux-gnu
     DOCKER_ARGS="${DOCKER_ARGS:-} --security-opt seccomp=unconfined" \
-        in_container linux unshare -rn cargo test --locked "$@"
+        in_container linux unshare -rn sh -c 'ip link set lo up && exec cargo test --locked "$@"' sh "$@"
 }
 
 cmd=${1:-help}; [ $# -gt 0 ] && shift

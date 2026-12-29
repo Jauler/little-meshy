@@ -11,8 +11,8 @@ Everything builds in containers, so only Docker, Python and pytest are needed.
 |---|---|
 | `./dev check` | The web page's types, formatting, clippy, unit and OS layer tests, coverage of core |
 | `./dev test -p meshyd` | The tests of one crate |
-| `./dev e2e` | Four Linux nodes and a relay, about 80 s |
-| `./dev android`, then `./dev e2e --android` | The same plus a phone. Needs `/dev/kvm` and the Android SDK with the emulator and `system-images;android-30;google_apis;x86_64` |
+| `./dev e2e` | Four Linux nodes and a hub, about 3 minutes |
+| `./dev android`, then `./dev e2e --android` | The same plus a phone, 2 minutes more. Needs `/dev/kvm` and the Android SDK with the emulator and `system-images;android-30;google_apis;x86_64` |
 
 `--keep` leaves the containers running, to look around with `docker exec
 meshy-e2e-kernel1-1 meshy status`. Build results are in the volume `meshy-build-cache`.
@@ -70,6 +70,13 @@ scenario shouldn't care which OS a node runs, so the same one can run on all of 
 There are two nodes per adapter, so every combination is covered. `meshyd` is started with
 `docker exec` and not as the container's command: killing it then leaves its interface
 behind, as a crash on a real machine does.
+
+The nodes join a real `meshy-hub`, which is also their relay. Its settings make direct paths
+permanent and dead ones noticed quickly; `Hub.SETTINGS` in `mesh.py`. Tests for the battery
+settings change them and put them back.
+
+On the phone, ask the app for its status, don't search its log: Android drops lines when
+there are many, and a test once failed because of that.
 
 Keep it isolated from the internet: own relay, and a network without a way out.
 

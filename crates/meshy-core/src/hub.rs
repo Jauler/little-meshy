@@ -107,6 +107,9 @@ pub struct Invite {
     pub secret: InviteSecret,
 }
 
+/// In front of the text form in QR codes, so that a phone opens the app
+pub const JOIN_LINK: &str = "meshy://join/";
+
 /// First byte of the text form, to tell later formats apart
 const INVITE_VERSION: u8 = 1;
 const CHECKSUM: usize = 4;
@@ -135,7 +138,9 @@ impl fmt::Display for Invite {
 impl FromStr for Invite {
     type Err = InvalidInvite;
     fn from_str(text: &str) -> Result<Self, InvalidInvite> {
-        let bytes = URL_SAFE_NO_PAD.decode(text.trim()).ok();
+        let text = text.trim();
+        let text = text.strip_prefix(JOIN_LINK).unwrap_or(text);
+        let bytes = URL_SAFE_NO_PAD.decode(text).ok();
         let bytes = bytes.ok_or(InvalidInvite::Damaged)?;
         let (rest, sum) = bytes
             .split_last_chunk::<CHECKSUM>()
@@ -158,6 +163,19 @@ impl FromStr for Invite {
             // Intact, so it was written by a version that does it differently
             _ => Err(InvalidInvite::Newer),
         }
+    }
+}
+
+/// The hub this device belongs to. Kept after joining, instead of the invite.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Membership {
+    pub url: String,
+    pub hub: PublicKey,
+}
+
+impl From<Invite> for Membership {
+    fn from(Invite { url, hub, .. }: Invite) -> Self {
+        Self { url, hub }
     }
 }
 
@@ -235,12 +253,15 @@ pub fn authenticate(header: &str, hub: &SecretKey) -> Option<PublicKey> {
 pub struct Current {
     pub mesh: Mesh,
     pub settings: Settings,
+    /// For the [`Report`]. Not calculated by the device, because an older one ignores
+    /// settings it doesn't know yet.
+    pub settings_id: String,
 }
 
 /// What a member is doing
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Report {
-    /// The [`Settings::id`] of the newest settings it has tried
+    /// The [`Current::settings_id`] of the newest settings it has tried
     pub settings: String,
     /// Why it couldn't use them. It keeps running with the ones before.
     pub problem: Option<String>,
@@ -274,7 +295,12 @@ mod tests {
         let text = invite().to_string();
         assert_eq!(text.parse(), Ok(invite()));
         assert_eq!(format!(" {text}\n").parse(), Ok(invite()));
+        assert_eq!(format!("{JOIN_LINK}{text}").parse(), Ok(invite()));
         assert!(text.len() < 110, "{} characters", text.len());
+
+        let membership = Membership::from(invite());
+        assert_eq!(membership.url, URL);
+        assert_eq!(membership.hub, secret(1).public());
     }
 
     #[test]

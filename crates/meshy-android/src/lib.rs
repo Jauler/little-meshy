@@ -9,9 +9,9 @@ mod os;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use meshy_core::config::{self, Network};
+use meshy_client::{Session, State, NOT_JOINED};
 use meshy_core::engine::{self, Handle, Trigger};
-use meshy_core::keys::SecretKey;
+use meshy_core::hub::Invite;
 use meshy_core::status;
 use meshy_telio::{NativeSocket, Protector, Telio};
 use tokio::runtime::Runtime;
@@ -72,6 +72,7 @@ pub trait Platform: Send + Sync {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum Link {
     Offline,
+    Idle,
     Relay,
     Direct,
 }
@@ -80,6 +81,7 @@ impl From<status::Link> for Link {
     fn from(link: status::Link) -> Self {
         match link {
             status::Link::Offline => Self::Offline,
+            status::Link::Idle => Self::Idle,
             status::Link::Relay => Self::Relay,
             status::Link::Direct => Self::Direct,
         }
@@ -121,18 +123,11 @@ impl From<status::Status> for Status {
     }
 }
 
-/// How a network file lists this device
+/// How the others see this device
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Member {
     pub name: String,
     pub ip: String,
-}
-
-fn parse(network: &str, key: &str) -> Result<(Network, SecretKey), MeshError> {
-    let key: SecretKey = key.parse().map_err(MeshError::new)?;
-    let network = Network::parse(network).map_err(MeshError::new)?;
-    network.mesh_for(&key.public()).map_err(MeshError::new)?;
-    Ok((network, key))
 }
 
 /// Writes our log to the system's. Only the first call counts.
@@ -141,28 +136,50 @@ pub fn start_logging(filter: String) {
     log::start(&filter);
 }
 
+/// Where an invite leads, to ask the user before joining. Any website can link to one.
 #[uniffi::export]
-pub fn generate_key() -> Result<String, MeshError> {
-    let key = SecretKey::generate().map_err(MeshError::new)?;
-    Ok(key.reveal().to_string())
+pub fn invite_url(invite: String) -> Result<String, MeshError> {
+    let invite: Invite = invite.parse().map_err(MeshError::new)?;
+    Ok(invite.url)
 }
 
-/// This device's entry for the network file
+/// The address of the hub this device belongs to, or nothing if it isn't in a network.
+/// `folder` is the app's private storage, here and below.
 #[uniffi::export]
-pub fn node_block(name: String, ip: String, key: String) -> Result<String, MeshError> {
-    let key: SecretKey = key.parse().map_err(MeshError::new)?;
-    Ok(config::node_block(&name, &ip, &key.public()))
+pub fn membership(folder: String) -> Result<Option<String>, MeshError> {
+    let membership = State::new(folder).membership();
+    Ok(membership.map_err(MeshError::new)?.map(|m| m.url))
 }
 
-/// Checks a network file before the app keeps it
+/// Blocks until the hub answered
 #[uniffi::export]
-pub fn check_network(network: String, key: String) -> Result<Member, MeshError> {
-    let (network, key) = parse(&network, &key)?;
-    let mesh = network.mesh_for(&key.public()).map_err(MeshError::new)?;
+pub fn join(folder: String, invite: String) -> Result<Member, MeshError> {
+    let state = State::new(folder);
+    let node = runtime()?.block_on(meshy_client::join(&state, &invite));
+    let node = node.map_err(MeshError::new)?;
     Ok(Member {
-        name: mesh.node.name,
-        ip: mesh.node.ip.to_string(),
+        name: node.name,
+        ip: node.ip.to_string(),
     })
+}
+
+/// Blocks until the hub answered. Stop the node first. With `force` it works without the
+/// hub, which then keeps listing this device.
+#[uniffi::export]
+pub fn leave(folder: String, force: bool) -> Result<(), MeshError> {
+    let state = State::new(folder);
+    let left = runtime()?.block_on(meshy_client::leave(&state, force));
+    left.map_err(MeshError::new)
+}
+
+/// The engine is a single task, and libtelio brings its own threads
+fn runtime() -> Result<Runtime, MeshError> {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .thread_name("meshy-core")
+        .build()
+        .map_err(MeshError::new)
 }
 
 struct ProtectWith(Arc<dyn Platform>);
@@ -188,6 +205,7 @@ impl Protector for ProtectWith {
 #[derive(uniffi::Object)]
 pub struct MeshNode {
     engine: Handle,
+    session: Session,
     /// Taken when stopping
     running: Mutex<Option<(Runtime, JoinHandle<()>)>>,
 }
@@ -195,19 +213,12 @@ pub struct MeshNode {
 #[uniffi::export]
 impl MeshNode {
     #[uniffi::constructor]
-    pub fn start(
-        network: String,
-        key: String,
-        platform: Arc<dyn Platform>,
-    ) -> Result<Arc<Self>, MeshError> {
-        let (network, key) = parse(&network, &key)?;
-        // The engine is a single task, and libtelio brings its own threads
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_time()
-            .thread_name("meshy-core")
-            .build()
-            .map_err(MeshError::new)?;
+    pub fn start(folder: String, platform: Arc<dyn Platform>) -> Result<Arc<Self>, MeshError> {
+        let state = State::new(folder);
+        if state.membership().map_err(MeshError::new)?.is_none() {
+            return Err(MeshError::new(NOT_JOINED));
+        }
+        let runtime = runtime()?;
         let (engine, inbox) = engine::queue();
         let handle = engine.clone();
         let protector = Arc::new(ProtectWith(platform.clone()));
@@ -217,32 +228,36 @@ impl MeshNode {
         )
         .map_err(MeshError::new)?;
         let task = runtime.spawn(engine::run(inbox, telio, Android::new(platform)));
-        let request = engine.request(key, &network);
-        if let Err(e) = runtime.block_on(request) {
-            return Err(MeshError::new(e));
-        }
+        let session = runtime.block_on(Session::new(engine.clone(), state));
         Ok(Arc::new(Self {
             engine,
+            session: session.map_err(MeshError::new)?,
             running: Mutex::new(Some((runtime, task))),
         }))
     }
 
-    /// Changes to another network file. If it's refused, the current one stays.
-    pub fn apply(&self, network: String, key: String) -> Result<(), MeshError> {
-        let (network, key) = parse(&network, &key)?;
-        self.block_on(self.engine.request(key, &network))?
-            .map_err(MeshError::new)?;
-        Ok(())
+    /// Asks the hub for changes now
+    pub fn refresh(&self) {
+        self.session.refresh();
     }
 
     /// Call this when the device moved to another network, because libtelio can't see it
     pub fn network_changed(&self) {
         self.engine.wake(Trigger::NetworkChanged);
+        // It may have been out of reach, and the modem is awake anyway
+        self.session.refresh();
     }
 
+    /// Nothing until the hub answered for the first time, see [`problem`](Self::problem)
     pub fn status(&self) -> Option<Status> {
-        let status = self.block_on(self.engine.status()).ok()?.ok()?;
+        let status = self.block_on(self.session.status()).ok()?.ok()?;
         status.map(Status::from)
+    }
+
+    /// Why there is no status
+    pub fn problem(&self) -> String {
+        let problem = self.block_on(self.session.problem());
+        problem.unwrap_or_else(|e| e.to_string())
     }
 
     /// Returns when the tunnel is closed
@@ -272,20 +287,17 @@ impl MeshNode {
 mod tests {
     use super::*;
 
-    fn network(key: &str) -> String {
-        let block = node_block("phone".into(), "100.64.1.3".into(), key.into()).unwrap();
-        block + "[[relay]]\nhost = \"r\"\nip = \"192.0.2.1\"\nport = 443\n"
-    }
-
     #[test]
-    fn a_network_file_is_only_accepted_if_it_lists_this_device() {
-        let key = generate_key().unwrap();
-        let member = check_network(network(&key), key).unwrap();
-        assert_eq!((&*member.name, &*member.ip), ("phone", "100.64.1.3"));
-
-        let other = generate_key().unwrap();
-        let error = check_network(network(&other), generate_key().unwrap()).unwrap_err();
-        assert!(error.to_string().contains("public key"), "{error}");
-        assert!(check_network("nonsense".into(), other).is_err());
+    fn nothing_works_without_an_invite() {
+        let folder = std::env::temp_dir().join(format!("meshy-android-{}", std::process::id()));
+        let folder = folder.to_str().unwrap().to_owned();
+        assert_eq!(membership(folder.clone()).unwrap(), None);
+        for error in [
+            invite_url("nonsense".into()).unwrap_err(),
+            join(folder.clone(), "nonsense".into()).unwrap_err(),
+        ] {
+            assert!(error.to_string().contains("copy it again"), "{error}");
+        }
+        assert!(leave(folder, true).is_err());
     }
 }

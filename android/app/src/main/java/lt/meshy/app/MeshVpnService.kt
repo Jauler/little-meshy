@@ -54,16 +54,11 @@ class MeshVpnService : VpnService(), Platform {
     }
 
     private fun startNode() {
-        val store = Store(filesDir)
-        val network = store.network
         try {
             val running = node
-            when {
-                network == null -> fail("import a network file first")
-                running != null -> running.apply(network, store.key)
-                else -> node = MeshNode.start(network, store.key, this)
-            }
-            if (network != null) lastError = null
+            if (running != null) running.refresh()
+            else node = MeshNode.start(filesDir.path, this)
+            lastError = null
         } catch (e: MeshException.Failed) {
             fail(e.reason)
         }
@@ -155,7 +150,10 @@ class MeshVpnService : VpnService(), Platform {
         /** Blocks, so don't call it on the main thread. */
         fun status(): Status? = current?.node?.status()
 
-        /** Also makes a running node read the network file again. */
+        /** Why there is no status. Blocks as well. */
+        fun problem(): String? = lastError ?: current?.node?.problem()
+
+        /** Makes a running node ask the hub for changes. */
         fun start(context: Context) {
             context.startService(Intent(context, MeshVpnService::class.java))
         }
