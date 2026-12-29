@@ -10,7 +10,7 @@ use telio_core::telio_model::config::{Config, Peer, PeerBase, RelayState, Server
 use telio_core::telio_model::features::{Features, PathType};
 use telio_core::telio_model::mesh;
 
-use meshy_core::config::{Mesh, Node, Relay};
+use meshy_core::config::{Mesh, Node, Relay, STUN_PORT};
 use meshy_core::status::Link;
 use meshy_core::transport;
 
@@ -51,13 +51,18 @@ fn peer_config(node: &Node) -> Peer {
 
 /// libtelio tries relays in the order of their weight, which is the order in the file
 fn server(relay: &Relay, weight: u32) -> Server {
+    let stun = relay.stun.as_ref();
     Server {
         region_code: "meshy".into(),
         name: relay.host.clone(),
         hostname: relay.host.clone(),
         ipv4: relay.ip,
         relay_port: relay.port,
-        public_key: relay_id(relay),
+        // The relay itself doesn't need one, see below
+        public_key: stun.map_or_else(|| relay_id(relay), |s| PublicKey(*s.key.as_bytes())),
+        stun_port: stun.map_or(0, |s| s.port),
+        stun_ping_port: stun.map_or(0, |s| s.ping_port),
+        stun_plaintext_port: stun.map_or(0, |_| STUN_PORT),
         weight,
         use_plain_text: !relay.tls,
         ..Default::default()
@@ -115,6 +120,7 @@ impl ConnectedRelays {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meshy_core::config::Stun;
     use meshy_core::settings::{Direct, Settings};
 
     fn node(n: u8) -> Node {
@@ -131,6 +137,7 @@ mod tests {
             ip: [192, 0, 2, n].into(),
             port: 8765,
             tls,
+            stun: None,
         }
     }
 
@@ -189,6 +196,23 @@ mod tests {
         assert_eq!(servers[1].get_address(), "http://relay9:8765");
         assert!(servers[0].weight < servers[1].weight);
         assert_ne!(servers[0].public_key, servers[1].public_key);
+        assert_eq!((servers[0].stun_port, servers[0].stun_ping_port), (0, 0));
+    }
+
+    #[test]
+    fn stun_needs_the_key_and_all_ports() {
+        let relay = Relay {
+            stun: Some(Stun {
+                key: [5; 32].into(),
+                port: 3479,
+                ping_port: 3480,
+            }),
+            ..relay(1, true)
+        };
+        let server = server(&relay, 1);
+        assert_eq!(server.public_key.0, [5; 32]);
+        assert_eq!((server.stun_port, server.stun_ping_port), (3479, 3480));
+        assert_eq!(server.stun_plaintext_port, STUN_PORT);
     }
 
     #[test]

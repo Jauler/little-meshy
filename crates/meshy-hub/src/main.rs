@@ -7,9 +7,11 @@ mod files;
 mod qr;
 mod relay;
 mod store;
+mod stun;
 mod web;
 
 use std::io::{self, ErrorKind, IsTerminal};
+use std::net::SocketAddr;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -17,12 +19,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::http::Method;
+use axum::middleware::from_fn;
 use axum::serve::ListenerExt;
 use clap::{Parser, Subcommand};
+use meshy_core::config::Stun;
 use meshy_core::Cause;
 use serde::de::DeserializeOwned;
 use tokio::net::{TcpListener, UnixListener};
 use tokio::signal::unix::{signal, SignalKind};
+use tokio::sync::Notify;
 use tracing::{debug, error, info};
 use tracing_subscriber::EnvFilter;
 
@@ -141,31 +146,62 @@ async fn run(socket: &Path, config: &Path, state: &Path, log: Option<String>) ->
         }
         None => None,
     };
+    let mut relay_address = settings.relay();
+    let stun = match settings.stun_ports {
+        Some([port, ping_port]) => {
+            // Not the other key, so that either can be replaced alone
+            let file = state.join("stun-key");
+            let key = match files::read_key(&file)? {
+                Some(key) => key,
+                None => files::create_key(&file)?,
+            };
+            let stun = Stun {
+                key: key.public(),
+                port,
+                ping_port,
+            };
+            let server = stun::Server::start(&key, &stun).await;
+            let server = server.map_err(|e| format!("can't answer STUN: {e}"))?;
+            relay_address.stun = Some(stun);
+            Some(server)
+        }
+        None => None,
+    };
     info!(
         url = settings.url,
         key = %key.public(),
         members = store.members().count(),
         listen = %settings.listen,
         web = ?settings.web_listen,
+        stun = ?settings.stun_ports,
         "the hub is running"
     );
     let hub = Arc::new(Hub {
         key,
-        relay_address: settings.relay(),
+        relay_address,
         relay: Relay::default(),
         url: settings.url,
         invite_lifetime: Time::from(settings.invite_hours) * 3600,
         store: Mutex::new(store),
         reports: Mutex::default(),
+        members_changed: Notify::default(),
         now,
         started_at: now(),
     });
     let web = async {
         match web {
-            Some(listener) => axum::serve(listener, web::web(hub.clone())).await,
+            Some(listener) => {
+                let web = web::web(hub.clone()).layer(from_fn(web::not_for_members));
+                let web = web.into_make_service_with_connect_info::<SocketAddr>();
+                axum::serve(listener, web).await
+            }
             None => std::future::pending().await,
         }
     };
+
+    if let Some(server) = stun {
+        tokio::spawn(server.run(hub.clone()));
+    }
 
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
@@ -360,6 +396,13 @@ mod tests {
         assert_eq!(mode & 0o777, 0o600);
         assert_eq!(listen(&path).unwrap_err().kind(), ErrorKind::AddrInUse);
         drop(first);
+        // Other tests start programs, which hold a copy of the socket for a moment
+        for _ in 0..100 {
+            if std::os::unix::net::UnixStream::connect(&path).is_err() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         listen(&path).unwrap();
 
         std::fs::remove_file(&path).unwrap();
@@ -383,11 +426,13 @@ mod tests {
                 ip: [192, 0, 2, 1].into(),
                 port: 443,
                 tls: true,
+                stun: None,
             },
             relay: Relay::default(),
             invite_lifetime: 3600,
             store: Mutex::new(Store::open(&folder.0.join("state.json")).unwrap()),
             reports: Mutex::default(),
+            members_changed: Notify::default(),
             now,
             started_at: 0,
         });

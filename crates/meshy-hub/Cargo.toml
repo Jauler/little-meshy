@@ -11,22 +11,28 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 base64.workspace = true
 crypto_box = "0.9.1"
 clap = { version = "4", features = ["derive", "env"] }
+futures = "0.3"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 meshy-core.workspace = true
 qrcodegen = "1.8"
+rtnetlink = "0.23"
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"
+socket2 = { version = "0.6", features = ["all"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 toml = "1.2"
 tracing.workspace = true
 tracing-subscriber.workspace = true
+# The version of meshyd
+wireguard-uapi = { git = "https://github.com/NordSecurity/wireguard-uapi-rs.git", rev = "47f0275ca3a1358402021b61bdf3ac23880d5661", default-features = false }
 
 [dev-dependencies]
 meshy-core = { workspace = true, features = ["ts"] }
+nix = { version = "0.31", features = ["process", "sched"] }
 tokio = { workspace = true, features = ["test-util"] }
 ts-rs.workspace = true
 tower = { version = "0.5", features = ["util"] }

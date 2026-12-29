@@ -23,8 +23,7 @@ mock unless noted, and hasn't been tried against the real API.
 | To run and protect | Nothing | A public server |
 
 Decided against Nord because of battery use and the device limit. The missing STUN over
-WireGuard becomes part of our server, see [stun.md](stun.md). Until it exists, nodes on
-different networks need a relay that all of them can reach.
+WireGuard is part of our server, see [stun.md](stun.md).
 
 If it's Nord: members, keys, mesh IPs, relays and STUN come from there, and everything else
 is announced between nodes over the mesh, because we can't extend Nord's side.

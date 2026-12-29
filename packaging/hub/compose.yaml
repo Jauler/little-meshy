@@ -6,14 +6,20 @@ services:
     pull_policy: never
     restart: unless-stopped
     init: true
-    # Only for nginx. Whoever reaches 8081 can let devices in.
-    ports: ["127.0.0.1:8080:8080", "127.0.0.1:8081:8081"]
+    ports:
+      # Only for nginx. Whoever reaches 8081 can let devices in.
+      - 127.0.0.1:8080:8080
+      - 127.0.0.1:8081:8081
+      # STUN, for everyone. The same as stun_ports in hub.toml
+      - 3479:3479/udp
+      - 3480:3480/udp
     volumes:
       - ./hub.toml:/etc/meshy-hub/hub.toml:ro
       # The key and the members. Has to belong to user 10001. Back it up.
       - ./state:/var/lib/meshy-hub
     tmpfs: ["/run:uid=10001,mode=700"]
     read_only: true
+    # Only applies to the container's own network. "no-new-privileges" would take it away.
     cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
+    cap_add: [NET_ADMIN]
     logging: { driver: local }

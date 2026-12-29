@@ -2064,14 +2064,18 @@ dependencies = [
  "base64 0.23.1",
  "clap",
  "crypto_box",
+ "futures",
  "http-body-util",
  "hyper",
  "hyper-util",
  "meshy-core",
+ "nix 0.31.3",
  "qrcodegen",
+ "rtnetlink",
  "serde",
  "serde_json",
  "sha2",
+ "socket2",
  "thiserror 2.0.21",
  "tokio",
  "toml 1.2.3+spec-1.1.0",
@@ -2079,6 +2083,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ts-rs",
+ "wireguard-uapi",
 ]
 
 [[package]]

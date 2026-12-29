@@ -9,6 +9,11 @@ use crate::keys::PublicKey;
 
 /// All mesh addresses are in here
 pub const MESH_NET: Ipv4Net = Ipv4Net::new_assert(Ipv4Addr::new(100, 64, 0, 0), 10);
+/// Where libtelio sends STUN requests inside the tunnel to a relay. No node gets it.
+pub const STUN_IP: Ipv4Addr = Ipv4Addr::new(100, 64, 0, 4);
+/// Inside the tunnel, so it doesn't depend on the ports in [`Stun`], and can't be one of them
+pub const STUN_PORT: u16 = 3478;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Node {
     pub name: String,
@@ -24,6 +29,19 @@ pub struct Relay {
     pub ip: Ipv4Addr,
     pub port: u16,
     pub tls: bool,
+    /// Without it, nodes behind different NATs only reach each other through the relay
+    #[serde(default)]
+    pub stun: Option<Stun>,
+}
+
+/// Tells nodes their public addresses, through WireGuard
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stun {
+    pub key: PublicKey,
+    /// For the socket that carries the mesh traffic
+    pub port: u16,
+    /// For the socket that looks for direct paths
+    pub ping_port: u16,
 }
 
 /// As the hub sees it
@@ -90,6 +108,7 @@ pub(crate) mod tests {
             ip: [192, 0, 2, 1].into(),
             port: 443,
             tls: true,
+            stun: None,
         };
         Network {
             nodes: nodes.iter().map(node).collect(),

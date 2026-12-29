@@ -78,7 +78,7 @@ the others:
 
 - Don't use `enable_battery_saving_defaults`: it keeps direct peers at 10 s.
 - `derper` can't answer libtelio's STUN requests, which direct connections through NAT
-  need, see [stun.md](stun.md). Without another server for them, add `"providers": ["local"]` to `direct`, as we did in the lab.
+  need, see [stun.md](stun.md). Our hub does. Without a server for them, add `"providers": ["local"]` to `direct`, as we did in the lab.
 - Call `notify_network_change` when the network changes. With these long intervals
   nothing else notices it soon.
 

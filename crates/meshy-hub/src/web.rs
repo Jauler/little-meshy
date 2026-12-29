@@ -3,9 +3,10 @@
 //! The hub doesn't know users. nginx asks for a password and passes on what is left, so
 //! this must only be reachable through it.
 
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
-use axum::extract::Request;
+use axum::extract::{ConnectInfo, Request};
 use axum::http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE};
 use axum::http::header::{ETAG, IF_NONE_MATCH, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
@@ -13,6 +14,8 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::Router;
+use meshy_core::config::MESH_NET;
+use tracing::warn;
 
 use crate::api::{admin_routes, finish, Failure, Hub};
 
@@ -64,6 +67,22 @@ fn serve((_, kind, content): File) -> axum::routing::MethodRouter<Arc<Hub>> {
         }
         (caching, current, [(CONTENT_TYPE, kind)], content).into_response()
     })
+}
+
+/// The STUN tunnels end on this machine too, so members could come here without nginx and
+/// its password. WireGuard makes sure that they can only use their mesh addresses.
+pub async fn not_for_members(
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    request: Request,
+    next: Next,
+) -> Response {
+    match peer.ip().to_canonical() {
+        IpAddr::V4(ip) if MESH_NET.contains(&ip) => {
+            warn!(%peer, "a member tried to open the web page through its tunnel");
+            StatusCode::FORBIDDEN.into_response()
+        }
+        _ => next.run(request).await,
+    }
 }
 
 /// Browsers send the password for nginx along with requests that other websites cause.

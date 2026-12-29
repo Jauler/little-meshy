@@ -2,10 +2,12 @@ use super::*;
 use crate::files::tests::Folder;
 use crate::relay::tests::Device;
 use axum::body::{to_bytes, Body};
+use axum::extract::ConnectInfo;
 use axum::http::Method;
 use meshy_core::hub::authorization;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
@@ -76,6 +78,7 @@ impl TestHub {
             ip: [192, 0, 2, 1].into(),
             port: 443,
             tls: true,
+            stun: None,
         };
         let hub = Arc::new(Hub {
             key: SecretKey::generate().unwrap(),
@@ -85,6 +88,7 @@ impl TestHub {
             invite_lifetime: 3600,
             store: Mutex::new(Store::open(&folder.0.join("state.json")).unwrap()),
             reports: Mutex::default(),
+            members_changed: Notify::default(),
             now: || 1000,
             started_at: 500,
         });
@@ -578,4 +582,42 @@ fn the_web_page_knows_the_current_types() {
     }
     let current = std::fs::read_to_string(&file).unwrap_or_default();
     assert!(current == text, "outdated, run ./dev types");
+}
+
+#[tokio::test]
+async fn members_cannot_use_the_web_page_through_their_tunnel() {
+    let test = TestHub::new();
+    for (from, status) in [
+        ("172.18.0.1:5000", 200),
+        ("127.0.0.1:5000", 200),
+        ("100.64.1.1:5000", 403),
+        ("[::ffff:100.64.1.1]:5000", 403),
+    ] {
+        let router = crate::web::web(test.hub.clone());
+        let router = router.layer(middleware::from_fn(crate::web::not_for_members));
+        let from: SocketAddr = from.parse().unwrap();
+        let request = Request::get("/admin/v1/members").extension(ConnectInfo(from));
+        let response = router.oneshot(request.body(Body::empty()).unwrap()).await;
+        assert_eq!(response.unwrap().status(), status, "{from}");
+    }
+}
+
+#[tokio::test]
+async fn joining_and_leaving_is_announced() {
+    let test = TestHub::new();
+    let announced = || async {
+        let wait = test.hub.members_changed.notified();
+        tokio::time::timeout(Duration::ZERO, wait).await.is_ok()
+    };
+    assert!(!announced().await);
+    let key = test.member("phone").await;
+    assert!(announced().await);
+    assert_eq!(
+        test.hub.members().get(key.public().as_bytes()),
+        Some(&[100, 64, 1, 1].into())
+    );
+    let path = format!("/v1/members/{}", key.public().to_url());
+    test.admin(Method::DELETE, &path, None).await;
+    assert!(announced().await);
+    assert!(test.hub.members().is_empty());
 }

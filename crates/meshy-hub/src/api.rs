@@ -6,6 +6,7 @@
 //!   page uses the same through [`web`](crate::web).
 
 use std::collections::{BTreeMap, HashMap};
+use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -28,6 +29,7 @@ use meshy_core::keys::{PublicKey, SecretKey};
 use meshy_core::settings::{Overrides, Settings};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tokio::sync::Notify;
 use tracing::{debug, error, info};
 
 use crate::qr;
@@ -48,6 +50,8 @@ pub struct Hub {
     pub store: Mutex<Store>,
     /// What members said last. Not saved, as they say it again.
     pub reports: Mutex<HashMap<PublicKey, Report>>,
+    /// Someone joined or left
+    pub members_changed: Notify,
     pub now: fn() -> Time,
     pub started_at: Time,
 }
@@ -68,6 +72,13 @@ impl Hub {
     fn forget(&self, key: &PublicKey) {
         self.relay.disconnect(key);
         self.reports().remove(key);
+        self.members_changed.notify_one();
+    }
+
+    pub fn members(&self) -> HashMap<[u8; 32], Ipv4Addr> {
+        let store = self.store();
+        let members = store.members();
+        members.map(|(m, _)| (*m.key.as_bytes(), m.ip)).collect()
     }
 }
 
@@ -298,6 +309,7 @@ async fn join(
         return Err(Failure::new(StatusCode::FORBIDDEN, detail));
     }
     let member = hub.store().join(&join.secret, join.key, (hub.now)())?;
+    hub.members_changed.notify_one();
     info!(name = member.name, ip = %member.ip, key = %member.key, "joined");
     let location = format!("/v1/members/{}", member.key.to_url());
     let node = Node {

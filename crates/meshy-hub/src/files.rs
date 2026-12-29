@@ -7,7 +7,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 
 use axum::http::Uri;
-use meshy_core::config::Relay;
+use meshy_core::config::{Relay, STUN_PORT};
 use meshy_core::keys::SecretKey;
 use serde::Deserialize;
 
@@ -35,6 +35,9 @@ pub struct Settings {
     /// The web page. Off without it. Whoever reaches it can let devices in, so only nginx
     /// should, after asking for a password.
     pub web_listen: Option<SocketAddr>,
+    /// Public UDP ports, for telling devices their addresses. Needs the right to create
+    /// WireGuard interfaces, see `stun.rs`. Off without it.
+    pub stun_ports: Option<[u16; 2]>,
     /// How long an invite can be used
     #[serde(default = "invite_hours")]
     pub invite_hours: u32,
@@ -81,6 +84,11 @@ impl Settings {
         if url.path() != "/" || url.query().is_some() || self.url.contains(['@', '#']) {
             return Err("url: only a host and a port are possible");
         }
+        if let Some([first, second]) = self.stun_ports {
+            if first == second || [first, second].iter().any(|p| [0, STUN_PORT].contains(p)) {
+                return Err("stun_ports: two different ports are needed, but not 0 or 3478");
+            }
+        }
         if self.invite_hours == 0 {
             return Err("invite_hours: invites would be over at once");
         }
@@ -96,6 +104,8 @@ impl Settings {
             ip: self.public_ip,
             port: url.port_u16().unwrap_or(if tls { 443 } else { 80 }),
             tls,
+            // Has a key, which isn't a setting
+            stun: None,
         }
     }
 }
@@ -222,6 +232,9 @@ pub mod tests {
             url.to_owned(),
             format!("{url}{IP}invite_hours = 0\n"),
             format!("{url}{IP}colour = 1\n"),
+            format!("{url}{IP}stun_ports = [3479, 3479]\n"),
+            format!("{url}{IP}stun_ports = [3478, 3479]\n"),
+            format!("{url}{IP}stun_ports = [3479]\n"),
         ] {
             assert!(read(&bad).is_err(), "{bad}");
         }

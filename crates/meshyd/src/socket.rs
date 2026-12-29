@@ -192,6 +192,13 @@ mod tests {
         assert_eq!(listen(&path).unwrap_err().kind(), ErrorKind::AddrInUse);
         drop(first);
         assert!(path.exists(), "like after a crash");
+        // Other tests start programs, which hold a copy of the socket for a moment
+        for _ in 0..100 {
+            if std::os::unix::net::UnixStream::connect(&path).is_err() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         listen(&path).unwrap();
 
         std::fs::remove_file(&path).unwrap();

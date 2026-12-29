@@ -1,0 +1,49 @@
+# Three nodes, each behind a router of its own. Started by test_nat.py
+name: meshy-nat
+
+x-node: &node
+  build: { context: ., target: node }
+  image: meshy-e2e-node
+  init: true
+  stop_grace_period: 1s
+  cap_add: [NET_ADMIN]
+  devices: [/dev/net/tun]
+  volumes: [build-cache:/cache:ro]
+
+# Replaces the sender's address, and drops what nobody inside has asked for
+x-router: &router
+  image: meshy-e2e-node
+  init: true
+  stop_grace_period: 1s
+  cap_add: [NET_ADMIN]
+  sysctls: [net.ipv4.ip_forward=1]
+  depends_on: [hub]
+  command:
+    - sh
+    - -ec
+    - |
+      outside=$$(ip -o addr | awk '/ 10\.88\.0\./ { print $$2 }')
+      iptables -t nat -A POSTROUTING -o $$outside -j MASQUERADE
+      iptables -A INPUT -i $$outside -j DROP
+      iptables -A FORWARD -i $$outside -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+      iptables -A FORWARD -i $$outside -j DROP
+      exec sleep infinity
+
+services:
+  hub: { <<: *node, networks: { outside: { ipv4_address: 10.88.0.2 } } }
+  router1: { <<: *router, networks: { outside: { ipv4_address: 10.88.0.11 }, home1: { ipv4_address: 10.88.1.254 } } }
+  router2: { <<: *router, networks: { outside: { ipv4_address: 10.88.0.12 }, home2: { ipv4_address: 10.88.2.254 } } }
+  router3: { <<: *router, networks: { outside: { ipv4_address: 10.88.0.13 }, home3: { ipv4_address: 10.88.3.254 } } }
+  # Only one with kernel WireGuard, as two on the same computer can take long to connect
+  kernel: { <<: *node, networks: [home1] }
+  neptun1: { <<: *node, networks: [home2] }
+  neptun2: { <<: *node, networks: [home3] }
+
+networks:
+  outside: { internal: true, ipam: { config: [{ subnet: 10.88.0.0/24 }] } }
+  home1: { internal: true, ipam: { config: [{ subnet: 10.88.1.0/24 }] } }
+  home2: { internal: true, ipam: { config: [{ subnet: 10.88.2.0/24 }] } }
+  home3: { internal: true, ipam: { config: [{ subnet: 10.88.3.0/24 }] } }
+
+volumes:
+  build-cache: { external: true, name: meshy-build-cache }

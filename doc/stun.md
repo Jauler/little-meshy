@@ -1,8 +1,7 @@
 # STUN
 
 How a node behind NAT learns its public addresses, and what our server has to do for it.
-Status: the libtelio side is done. The server is planned as part of `meshy-hub`; so far
-there was only a prototype for the lab.
+Status: done, in libtelio and in `meshy-hub` (`stun.rs`, on with `stun_ports`).
 
 ## Two sockets, two requests
 
@@ -27,6 +26,9 @@ Inside both tunnels the request goes to `100.64.0.4`, port `stun_plaintext_port`
 
 ## What the server has to do
 
+It gets its own key, `stun-key`, apart from the one that invites contain. Nodes learn it
+with the relay (`Relay::stun`).
+
 - **One WireGuard interface per port**, with the same key and peers. Both tunnels of a node
   use its key, and one interface would take them for a single peer that keeps moving.
 - **Bind each STUN socket to its interface** (`SO_BINDTODEVICE`). Both have the same address
@@ -41,16 +43,32 @@ Inside both tunnels the request goes to `100.64.0.4`, port `stun_plaintext_port`
   on, for 90 s according to the protocol, which keeps a phone's modem on. The software
   tunnel confirms the answer itself.
 
+## No way in through the tunnels
+
+Members can send anything into them, not only STUN:
+
+- **To other networks of the server:** Docker turns forwarding on in containers. A routing
+  rule drops all packets from these interfaces that aren't for the hub itself. Rejected:
+  turning forwarding off, because that depends on how the container is started, and its
+  `/proc/sys` can't be written.
+- **To the web page**, past nginx and its password. The hub refuses mesh addresses there.
+  WireGuard makes sure that a member can't use another one.
+- The devices' API is public anyway.
+
+The hub runs without root, with only `CAP_NET_ADMIN`, in the network of its container.
+
 ## Tested
 
-In containers, with the prototype and each node behind its own NAT (Linux masquerading that
+E2E in containers, with each node behind its own NAT (`test_nat.py`, Linux masquerading that
 drops unknown packets):
 
-- Direct after 6-13 s, with every combination of kernel WireGuard and neptun except two
-  neptun nodes. With STUN not working, the nodes stay on the relay.
+- Direct within 14 s for every combination of kernel WireGuard and neptun. With STUN not
+  working, the nodes stay on the relay.
 - With the settings from [battery.md](battery.md): no loss once direct. Each
   node exchanges about 10 packets with the server within 20 ms, and then nothing.
 - With libtelio's default keepalives and no traffic before the switch, pings got no answer
   for up to 3 s.
 
-Not tested: real NATs, packet loss, and a server behind Docker's port forwarding.
+On a real server, Docker's port forwarding keeps the sender's address and port.
+
+Not tested: real NATs on both sides, and packet loss.

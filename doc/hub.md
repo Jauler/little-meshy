@@ -3,8 +3,7 @@
 `meshy-hub` keeps the list of members and hands it out, and relays packets between members
 that have no direct path. It runs on a public server, behind nginx.
 
-Status: it works, with `meshyd` and the app. Missing: answering STUN ([stun.md](stun.md)),
-and traffic and paths on the web page.
+Status: it works, with `meshyd` and the app. Missing: traffic and paths on the web page.
 
 ## Trying it
 
@@ -116,6 +115,7 @@ text instead (`build.rs`), so Rust work doesn't need it.
   devices and a change every few weeks.
 - **Back up the key together with the members.** Devices only trust the key from their
   invite, so the hub refuses to start with members but without its key.
+- `stun-key` needs no backup. Devices learn a new one like any change.
 - **Addresses are never given out twice**, even after an invite expired. Until all devices
   have the new list, they would send the old member's traffic to the new one.
 - When a member was last seen isn't saved, so it's empty after a restart.
@@ -162,7 +162,7 @@ nginx runs on the server itself and handles TLS, the hub in a container without 
    `certbot --nginx -d <name>`.
 
 Then `docker compose exec hub meshy-hub invite laptop`, or the web page. Only TCP 80 and 443
-have to be open. STUN will need two UDP ports.
+and UDP 3479 and 3480 have to be open. The UDP ports are for STUN, see [stun.md](stun.md).
 
 About nginx:
 
