@@ -1,0 +1,47 @@
+#!/bin/sh
+# Runs development tasks in the build container. See ./dev help.
+set -eu
+cd "$(dirname "$0")"
+
+usage() {
+    cat <<'U'
+./dev check          everything that has to pass before a commit
+./dev test [args]    unit tests, e.g. ./dev test -p meshy-core
+./dev cov            unit tests of meshy-core; fails when coverage is incomplete
+./dev lint           formatting and clippy
+./dev android        native libraries, Kotlin bindings and the debug APK
+./dev run <cmd>      any command in the Linux build container
+./dev run-android    the same in the Android build container
+U
+}
+
+# in_container <stage> <command...>
+in_container() {
+    stage=$1; shift
+    docker image inspect "meshy-build:$stage" >/dev/null 2>&1 ||
+        docker build --target "$stage" -t "meshy-build:$stage" -f docker/build.Dockerfile docker
+    tty=; [ -t 0 ] && [ -t 1 ] && tty=-it
+    # The caches are volumes, so they survive and stay out of the source tree
+    docker run --rm $tty --init --user "$(id -u):$(id -g)" ${DOCKER_ARGS:-} \
+        -v meshy-build-cache:/cache -v "$PWD:$PWD" -w "$PWD" "meshy-build:$stage" "$@"
+}
+
+fmt() { in_container linux cargo fmt --all -- --check; }
+clippy() { in_container linux cargo clippy --locked --workspace --all-targets -- --deny warnings; }
+cov() {
+    # Lines no test reaches are listed, so the failure says what is missing
+    in_container linux cargo llvm-cov --locked -p meshy-core --lib --show-missing-lines --fail-uncovered-lines 0
+}
+
+cmd=${1:-help}; [ $# -gt 0 ] && shift
+case $cmd in
+    test) in_container linux cargo test --locked "$@" ;;
+    cov) cov ;;
+    lint) fmt; clippy ;;
+    check) fmt; clippy; in_container linux cargo test --locked --workspace; cov ;;
+    android) in_container android android/build.sh "$@" ;;
+    run) in_container linux "$@" ;;
+    run-android) in_container android "$@" ;;
+    help | -h | --help) usage ;;
+    *) usage >&2; exit 2 ;;
+esac

@@ -1,0 +1,3 @@
+# libtelio names lints of its own checker, which plain rustc doesn't know
+[build]
+rustflags = ["-Aunknown_lints"]
