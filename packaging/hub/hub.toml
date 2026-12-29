@@ -1,3 +1,4 @@
+# For the container, see compose.yaml. The package has hub-deb.toml instead.
 url = "https://mesh.example.com"
 public_ip = "192.0.2.1"
 

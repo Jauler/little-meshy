@@ -186,6 +186,27 @@ nginx runs on the server itself and handles TLS, the hub in a container without 
 Then `docker compose exec hub meshy-hub invite laptop`, or the web page. Only TCP 80 and 443
 and UDP 3479 and 3480 have to be open. The UDP ports are for STUN, see [stun.md](stun.md).
 
+### From the Debian package
+
+Instead of the container, `meshy-hub_*.deb` from a release or `./dev deb`. As root:
+
+1. `apt install ./meshy-hub_*.deb`, then set `url` and `public_ip` in `/etc/meshy-hub/hub.toml`.
+2. `systemctl enable --now meshy-hub`
+3. Steps 4 and 5 from above. `nginx.conf` is in `/usr/share/doc/meshy-hub/examples`.
+
+Then `meshy-hub invite laptop`, as root.
+
+The container kept the hub apart from the rest of the server. Here `meshy-hub.service` does it:
+
+- **It has no root rights and no permanent user** (`DynamicUser`), only `CAP_NET_ADMIN`. systemd
+  hands `/var/lib/meshy-hub` to it at every start, so a `state` folder can be copied there.
+- **`firewall.nft` only lets STUN in from the tunnels.** They end in the server's own network
+  here, so members would reach everything that listens on all addresses.
+- **It removes the interfaces and rules when it stops**, which a container does by itself.
+- `/run/meshy-hub.sock` is a link, because the hub can only write to its own folder in `/run`.
+
+Not tested: `meshyd` on the same machine. Both have a route for 100.64.0.0/10.
+
 About nginx:
 
 - **nginx drops `Keep-Alive` unless told otherwise** (tested). Then the relay doesn't learn
@@ -215,4 +236,9 @@ relays didn't work on Android or without `ca-certificates`, as libtelio looks fo
 system's root certificates. `Settings::features` now selects its built-in ones. The E2E tests
 have no TLS, so they can't notice this.
 
-Not tested: a real phone with its camera.
+The Debian package, by hand in a container with systemd: installing, starting without and with
+settings, inviting, the web page, upgrading, stopping and purging. A member's own WireGuard
+interface got an answer from STUN and nothing else. Without `firewall.nft` it also reached
+another port, the devices' API and ping.
+
+Not tested: a real phone with its camera, and the Debian package on a real server.

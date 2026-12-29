@@ -1,0 +1,10 @@
+# Both are needed. Then: systemctl enable --now meshy-hub
+#url = "https://mesh.example.com"
+#public_ip = "192.0.2.1"
+
+# nginx passes requests on to these. Whoever reaches web_listen can let devices in.
+listen = "127.0.0.1:8080"
+web_listen = "127.0.0.1:8081"
+
+# Tells devices their public addresses, for direct connections through NAT. Public UDP ports.
+stun_ports = [3479, 3480]

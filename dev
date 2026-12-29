@@ -13,7 +13,7 @@ usage() {
 ./dev lint           formatting, clippy, and the types of the web page
 ./dev web            the hub's web page, which the next build of the hub includes
 ./dev types          the types the web page gets from the Rust code
-./dev deb            the Debian package, in dist/
+./dev deb            the Debian packages of meshyd and the hub, in dist/
 ./dev hub            the hub's container image "meshy-hub", for a server
 ./dev android        native libraries, Kotlin bindings and the debug APK
 ./dev android release
@@ -60,16 +60,19 @@ tests() {
         in_container linux unshare -rn sh -c 'ip link set lo up && exec cargo test --locked "$@"' sh "$@"
 }
 
-# The program comes out of the build cache through stdin, so no other file gets into the image
-hub() {
+hub_program() {
     web
     # Other checkouts share the build cache, and cargo takes their results for ours
     in_container linux cargo clean -q --release -p meshy-hub -p meshy-core
     in_container linux cargo build --locked --release -qp meshy-hub
     if in_container linux sh -c 'grep -aq "built without its web page" "$CARGO_TARGET_DIR/release/meshy-hub"'; then
-        echo "the web page is missing in the hub, not making an image" >&2
+        echo "the web page is missing in the hub, stopping" >&2
         return 1
     fi
+}
+# The program comes out of the build cache through stdin, so no other file gets into the image
+hub() {
+    hub_program
     in_container linux sh -c 'tar -c -C packaging/hub Dockerfile -C "$CARGO_TARGET_DIR/release" meshy-hub' |
         docker build -q -t meshy-hub -
 }
@@ -83,7 +86,7 @@ case $cmd in
     web) web ;;
     types) types ;;
     check) web; fmt; clippy; tests --workspace; cov ;;
-    deb) in_container linux packaging/deb.sh ;;
+    deb) hub_program; in_container linux packaging/deb.sh ;;
     hub) hub ;;
     android) in_container android android/build.sh "$@" ;;
     run) in_container linux "$@" ;;

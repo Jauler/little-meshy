@@ -12,7 +12,7 @@ One server that everyone can reach runs the hub, see [doc/hub.md](doc/hub.md#on-
 
     meshy-hub invite laptop
 
-Releases have a Debian package and an Android app. On a Linux machine, as root:
+Releases have an Android app and Debian packages, `meshyd` for devices and `meshy-hub` for the server. On a Linux machine, as root:
 
     apt install ./meshyd_*.deb
     systemctl enable --now meshyd

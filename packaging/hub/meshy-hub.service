@@ -1,0 +1,31 @@
+[Unit]
+Description=Hub of little-meshy
+Documentation=https://github.com/Jauler/little-meshy
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+ExecStartPre=/usr/sbin/nft -f /usr/share/meshy-hub/firewall.nft
+ExecStart=/usr/bin/meshy-hub run --socket /run/meshy-hub/hub.sock
+# Where the other commands look for it. The hub itself can't write to /run.
+ExecStartPost=+/bin/ln -sfn meshy-hub/hub.sock /run/meshy-hub.sock
+# The interfaces for STUN outlive the program
+ExecStopPost=/bin/sh -c 'for i in meshy-stun meshy-stun-ping; do ip link delete $$i; ip rule delete iif $$i; done 2>/dev/null; nft delete table inet meshy-hub'
+Restart=on-failure
+RestartSec=5
+
+# Its user only exists while it runs. systemd gives it the folders, whoever owned them before.
+DynamicUser=yes
+StateDirectory=meshy-hub
+StateDirectoryMode=0700
+RuntimeDirectory=meshy-hub
+RuntimeDirectoryMode=0700
+# For the WireGuard interfaces that answer STUN, and the firewall
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+ProtectHome=yes
+PrivateDevices=yes
+
+[Install]
+WantedBy=multi-user.target

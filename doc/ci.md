@@ -11,7 +11,7 @@ so a failure can be repeated on a development machine.
 |---|---|
 | `version` | Only on a tag: fails when it isn't `v` and the version in `Cargo.toml` |
 | `check` | Formatting and clippy |
-| `build` | The Debian package, the debug APK and the unsigned release APK, side by side |
+| `build` | The Debian packages of `meshyd` and the hub, the debug APK and the unsigned release APK, side by side |
 | `unit-tests` | All crates, including the Linux layer, and coverage of core |
 | `e2e-linux` | Four nodes and a relay |
 | `e2e-android` | The same plus an emulated phone, with the debug APK from `build` |
@@ -70,8 +70,14 @@ phone without touching the release. They are separate apps with separate keys, s
 its own invite. Android runs one VPN at a time: turning one on turns the
 other off.
 
-## The Debian package
+## The Debian packages
 
-`packaging/deb.sh` calls `dpkg-deb` directly, because the package is only two binaries and a
-unit. The service isn't enabled on installation. It only waits until `meshy join`. An upgrade restarts it if it was running. Removing the package, even with purge,
-keeps `/var/lib/meshy`: without its key the machine has to join again.
+`packaging/deb.sh` calls `dpkg-deb` directly, because the packages are only a few files each.
+
+- `meshyd` has the daemon and `meshy`. `meshy-hub` has the hub with its web page, for a server
+  without Docker, see [hub.md](hub.md#from-the-debian-package).
+- **Services aren't enabled on installation**, as both need to be set up first. An upgrade
+  restarts them if they were running.
+- **Removing a package, even with purge, keeps its folder in `/var/lib`.** Without the key in it
+  a machine has to join again, and without the hub's, all of them.
+- One job builds both, so the hub can't be missing in a release.

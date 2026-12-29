@@ -1,0 +1,11 @@
+# Members may only ask for their addresses through the hub's tunnels. Without this, they'd reach
+# everything on this server that listens on all addresses, past its own firewall.
+table inet meshy-hub
+delete table inet meshy-hub
+table inet meshy-hub {
+    chain input {
+        type filter hook input priority filter; policy accept;
+        iifname { "meshy-stun", "meshy-stun-ping" } udp dport 3478 accept
+        iifname { "meshy-stun", "meshy-stun-ping" } drop
+    }
+}
