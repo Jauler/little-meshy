@@ -41,6 +41,8 @@ cov() {
 # The tests of the Linux layer change interfaces and routes. unshare gives them a network
 # of their own and root rights in it, which Docker's system call filter would forbid.
 tests() {
+    # The network unshare gives them can't download anything
+    in_container linux cargo fetch --locked --target x86_64-unknown-linux-gnu
     DOCKER_ARGS="${DOCKER_ARGS:-} --security-opt seccomp=unconfined" \
         in_container linux unshare -rn cargo test --locked "$@"
 }
