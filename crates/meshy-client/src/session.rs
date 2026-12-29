@@ -4,7 +4,7 @@ use meshy_core::config::Node;
 use meshy_core::engine::{Handle, Stopped};
 use meshy_core::hub::{Invite, Membership};
 use meshy_core::keys::SecretKey;
-use meshy_core::member::{self, Contact, HubError};
+use meshy_core::member::{self, Contact, Contacted, HubError};
 use meshy_core::status::Status;
 use meshy_core::Cause;
 use tokio::sync::Mutex;
@@ -106,12 +106,16 @@ impl Session {
         self.contact.refresh();
     }
 
+    pub fn contacted(&self) -> Contacted {
+        self.contact.state()
+    }
+
     /// Nothing while there is no network, for which [`problem`](Self::problem) may have
     /// the reason
     pub async fn status(&self) -> Result<Option<Status>, Stopped> {
         let mut status = self.engine.status().await?;
         if let Some(status) = &mut status {
-            status.problems.extend(self.contact.problem());
+            status.problems.extend(self.contact.state().problem);
         }
         Ok(status)
     }
@@ -120,7 +124,7 @@ impl Session {
         if self.task.lock().await.is_none() {
             return NOT_JOINED.into();
         }
-        let problem = self.contact.problem();
+        let problem = self.contact.state().problem;
         problem.unwrap_or_else(|| "waiting for the hub's first answer".into())
     }
 }

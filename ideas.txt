@@ -15,3 +15,5 @@ Things to maybe do. One per line, newest at the bottom. Delete when done or drop
 - libtelio: treat the relay connection as dead when the relay's own message stops coming. The hub sends it every derp_keepalive seconds, so that setting would decide between battery and noticing it soon (doc/battery.md, doc/hub.md)
 - UDP relay on the hub for when direct fails: one public port per pair of devices, forwarded as plain WireGuard, pinged only while in use. One port per device breaks replies, because WireGuard answers to the address a packet came from. The TCP relay stays for idle nodes, as NATs forget UDP sooner than TCP; measure how long carriers keep it before replacing it
 - Hub: traffic and paths reported by devices, for the web page (doc/hub.md)
+- Remember the last endpoints of each peer and try them right after a start. Addresses in a LAN rarely change, so devices there could connect sooner, also while the hub is down
+- Endpoint provider that finds peers in the LAN by mDNS or something similar, so that members near each other can connect without the hub

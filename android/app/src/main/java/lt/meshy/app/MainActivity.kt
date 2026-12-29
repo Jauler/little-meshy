@@ -1,49 +1,76 @@
 package lt.meshy.app
 
 import android.app.Activity
-import android.app.AlertDialog
+import android.app.Dialog
 import android.content.Intent
-import android.graphics.Typeface
+import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.net.VpnService
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Button
 import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import uniffi.meshy_android.Link
+import lt.meshy.app.MeshPicture.Links
+import uniffi.meshy_android.Membership
 import uniffi.meshy_android.MeshException
-import uniffi.meshy_android.Status
+import uniffi.meshy_android.Overview
 import uniffi.meshy_android.inviteUrl
 import uniffi.meshy_android.join
 import uniffi.meshy_android.leave
 import uniffi.meshy_android.membership
 
-/** The only screen: joining a network, then on and off, and the peers. */
+/** The only screen: joining a network, then on and off, and the status. */
 class MainActivity : Activity() {
+    private enum class Look(val word: String, val color: Int, val links: Links) {
+        ALONE("Join your network", R.color.off, Links.NONE),
+        OFF("Off", R.color.off, Links.NONE),
+        CONNECTING("Connecting", R.color.connecting, Links.DASHED),
+        CONNECTED("Connected", R.color.launcher_background, Links.SOLID);
+
+        val isOn get() = this == CONNECTING || this == CONNECTED
+    }
+
+    /** Everything that changes on the screen */
+    private data class Shown(
+        val look: Look,
+        val hub: String,
+        val detail: String,
+        val settings: String,
+    )
+
     private val folder by lazy { filesDir.path }
     private val main = Handler(Looper.getMainLooper())
+    private val nextUpdate = Runnable { update() }
     private lateinit var worker: ExecutorService
+    private var shown: Shown? = null
+    private var sheet: Dialog? = null
 
-    private lateinit var joining: View
-    private lateinit var invite: EditText
-    private lateinit var joinButton: Button
-    private lateinit var member: View
-    private lateinit var power: Switch
-    private lateinit var state: TextView
-    private lateinit var peers: TextView
+    private val panel by lazy { findViewById<View>(R.id.panel) }
+    private val picture by lazy { findViewById<MeshPicture>(R.id.picture) }
+    private val power by lazy { findViewById<Switch>(R.id.power) }
+    private val settings by lazy { findViewById<TextView>(R.id.settings) }
+    private val invite by lazy { findViewById<EditText>(R.id.invite) }
+    private val joinButton by lazy { findViewById<Button>(R.id.join) }
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
-        setContentView(createViews())
-        // A click and not a change, so that refresh() can set the switch
-        power.setOnClickListener { if (power.isChecked) turnOn() else MeshVpnService.stop(this) }
+        setContentView(R.layout.main)
+        drawBehindBars()
+        // A click and not a change, so that show() can set the switch
+        power.setOnClickListener { if (power.isChecked) turnOn() else turnOff() }
+        findViewById<View>(R.id.refresh).setOnClickListener { refreshSettings() }
+        findViewById<View>(R.id.leave).setOnClickListener { confirmLeave() }
+        joinButton.setOnClickListener { confirmJoin(invite.text.toString()) }
+        invite.setOnEditorActionListener { _, _, _ -> confirmJoin(invite.text.toString()); true }
         // Not again when the screen was only rotated
         if (saved == null) openLink(intent)
     }
@@ -53,50 +80,10 @@ class MainActivity : Activity() {
         openLink(intent)
     }
 
-    private fun createViews(): View {
-        val space = (16 * resources.displayMetrics.density).toInt()
-        fun column(vararg views: View) = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            views.forEach(::addView)
-        }
-        fun text(size: Float = 16f) = TextView(this).apply {
-            textSize = size
-            setPadding(0, 0, 0, space)
-        }
-        fun button(label: String, action: () -> Unit) = Button(this).apply {
-            text = label
-            setOnClickListener { action() }
-        }
-
-        invite = EditText(this).apply { hint = "Code of the invite"; maxLines = 4 }
-        joinButton = button("Join") { confirmJoin(invite.text.toString()) }
-        joining = column(
-            text(20f).apply { text = "Join a network" },
-            text().apply {
-                text = "Scan the QR code of the invite with the camera, or paste its code here."
-            },
-            invite,
-            joinButton,
-        )
-        power = Switch(this).apply {
-            text = "Connect to the mesh"
-            textSize = 18f
-            minHeight = 3 * space
-        }
-        state = text()
-        peers = text(14f).apply { typeface = Typeface.MONOSPACE }
-        member = column(power, state, peers, button("Leave the network", ::confirmLeave))
-        return ScrollView(this).apply {
-            fitsSystemWindows = true
-            addView(column(joining, member).apply { setPadding(space, space, space, space) })
-        }
-    }
-
     override fun onStart() {
         super.onStart()
         worker = Executors.newSingleThreadExecutor()
-        showMembership()
-        refresh()
+        update()
     }
 
     override fun onStop() {
@@ -106,52 +93,124 @@ class MainActivity : Activity() {
         super.onStop()
     }
 
-    private fun showMembership() {
-        val joined = try {
-            membership(folder) != null
-        } catch (e: MeshException.Failed) {
-            tell(e.reason)
-            false
-        }
-        joining.visibility = if (joined) View.GONE else View.VISIBLE
-        member.visibility = if (joined) View.VISIBLE else View.GONE
+    override fun onDestroy() {
+        sheet?.dismiss()
+        super.onDestroy()
     }
 
-    /** Runs only while the screen is visible. */
-    private fun refresh() {
+    /** The color of the status reaches the top edge. From Android 15 on, that's always so. */
+    @Suppress("DEPRECATION") // the replacements need Android 11
+    private fun drawBehindBars() {
+        window.decorView.systemUiVisibility = BEHIND_BARS
+        val screen = findViewById<View>(R.id.screen)
+        screen.setOnApplyWindowInsetsListener { _, insets ->
+            panel.setPadding(panel.paddingLeft, insets.systemWindowInsetTop, panel.paddingRight, 0)
+            // The keyboard counts as well
+            screen.setPadding(
+                insets.systemWindowInsetLeft, 0,
+                insets.systemWindowInsetRight, insets.systemWindowInsetBottom,
+            )
+            insets
+        }
+    }
+
+    /** Repeats itself while the screen is visible. */
+    private fun update() {
         val worker = worker
         worker.execute {
-            val status = MeshVpnService.status()
-            val problem = if (status == null) MeshVpnService.problem() else null
+            val now = look()
             main.post {
                 if (worker.isShutdown) return@post
-                show(status, problem)
-                main.postDelayed(::refresh, REFRESH_MS)
+                show(now)
+                updateIn(UPDATE_MS)
             }
         }
     }
 
-    private fun show(status: Status?, problem: String?) {
-        power.isChecked = MeshVpnService.isRunning
-        val lines = if (status == null) listOf(problem ?: "Off") else listOf(
-            "${status.name}  ${status.ip}",
-            if (status.relayConnected) "relay connected" else "no relay",
-        ) + status.problems
-        state.update(lines.joinToString("\n"))
-        peers.update(status?.peers.orEmpty().joinToString("\n") {
-            val link = when (it.link) {
-                Link.OFFLINE -> "offline"
-                Link.IDLE -> "idle"
-                Link.RELAY -> "through relay"
-                Link.DIRECT -> "direct"
-            }
-            "${it.name}  ${it.ip}  $link"
-        })
+    /** Replaces the next update, so that there is never more than one */
+    private fun updateIn(milliseconds: Long) {
+        main.removeCallbacks(nextUpdate)
+        main.postDelayed(nextUpdate, milliseconds)
     }
 
-    /** Setting the same text again would draw the screen again. */
-    private fun TextView.update(new: String) {
-        if (text.toString() != new) text = new
+    /** What to show now. Blocks. */
+    private fun look(): Shown {
+        val network = try {
+            membership(folder)
+        } catch (e: MeshException.Failed) {
+            return Shown(Look.ALONE, "", e.reason, "")
+        } ?: return Shown(Look.ALONE, "", HOW_TO_JOIN, "")
+        val hub = network.url.removePrefix("https://")
+        val address = network.ip?.let { "This phone is $it" }.orEmpty()
+        if (!MeshVpnService.isOn) {
+            val detail = MeshVpnService.lastError?.sentence() ?: address
+            return Shown(Look.OFF, hub, detail, "Also happens when you turn it on")
+        }
+        // Nothing yet while it starts
+        val overview = MeshVpnService.overview()
+        val look = if (overview?.connected == true) Look.CONNECTED else Look.CONNECTING
+        val problems = overview?.problems.orEmpty().joinToString("\n") { it.sentence() }
+        return Shown(look, hub, problems.ifEmpty { address }, updated(overview))
+    }
+
+    private fun updated(overview: Overview?): String {
+        val updated = overview?.updated
+        return when {
+            overview == null || overview.asking -> ASKING
+            updated == null -> "The hub hasn't answered yet"
+            else -> "Updated ${ago(System.currentTimeMillis() - updated)}"
+        }
+    }
+
+    private fun String.sentence() = replaceFirstChar(Char::uppercase)
+
+    /** The message of ours is for programmers */
+    private fun Throwable.reason() =
+        ((this as? MeshException.Failed)?.reason ?: message.orEmpty()).sentence()
+
+    /** Setting the same again would draw the screen again. */
+    private fun show(now: Shown) {
+        if (now == shown) return
+        shown = now
+        val look = now.look
+        val alone = look == Look.ALONE
+        findViewById<View>(R.id.joining).visibility = if (alone) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.member).visibility = if (alone) View.GONE else View.VISIBLE
+        power.visibility = if (alone) View.GONE else View.VISIBLE
+
+        val ground = getColor(look.color)
+        val ink = getColor(if (look.isOn) R.color.on_color else R.color.ink)
+        panel.setBackgroundColor(ground)
+        picture.show(look.links, ink)
+        for ((id, text) in listOf(
+            R.id.hub to now.hub, R.id.word to look.word, R.id.detail to now.detail,
+        )) {
+            val view = findViewById<TextView>(id)
+            view.setTextColor(ink)
+            if (view.text.toString() != text) view.text = text
+        }
+        power.isChecked = look.isOn
+        power.thumbTintList = ColorStateList.valueOf(if (look.isOn) ground else ink)
+        findViewById<View>(R.id.refresh).isEnabled = look.isOn
+        settings.text = now.settings
+        showBarIcons(darkOnTop = !look.isOn)
+    }
+
+    @Suppress("DEPRECATION") // the replacement needs Android 11
+    private fun showBarIcons(darkOnTop: Boolean) {
+        val mode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        val day = mode != Configuration.UI_MODE_NIGHT_YES
+        val top = if (day && darkOnTop) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR else 0
+        val bottom = if (day) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0
+        window.decorView.systemUiVisibility = BEHIND_BARS or top or bottom
+    }
+
+    private fun refreshSettings() {
+        // Makes a running node ask the hub
+        MeshVpnService.start(this)
+        settings.text = ASKING
+        shown = null
+        updateIn(UPDATE_MS)
     }
 
     /** From the camera, or from any website, so nothing happens without asking. */
@@ -162,40 +221,56 @@ class MainActivity : Activity() {
 
     private fun confirmJoin(invite: String) {
         val url = try {
-            membership(folder)?.let { return tell("This phone is already in the network of $it.") }
+            membership(folder)?.let {
+                return tell("Already in a network", "Leave ${it.name} first to join another one.")
+            }
             inviteUrl(invite)
         } catch (e: MeshException.Failed) {
-            return tell(e.reason)
+            return tell("This invite doesn't work", e.reason.sentence())
         }
-        AlertDialog.Builder(this).setMessage("Join the network of $url?")
-            .setPositiveButton("Join") { _, _ -> join(invite) }
-            .setNegativeButton("Cancel", null).show()
+        ask(
+            "Join ${url.removePrefix("https://")}?",
+            "This phone and the devices in that network will be able to reach each other.",
+            "Join",
+        ) { join(invite) }
     }
+
+    private val Membership.name get() = url.removePrefix("https://")
 
     private fun join(invite: String) {
         joinButton.isEnabled = false
+        joinButton.text = "Joining…"
         inBackground({ join(folder, invite) }) { result ->
             joinButton.isEnabled = true
+            joinButton.text = "Join"
             result.onSuccess {
                 this.invite.setText("")
                 turnOn()
-            }.onFailure { tell("Joining failed: ${it.message}") }
+            }.onFailure { tell("Joining failed", it.reason()) }
         }
     }
 
     private fun confirmLeave() {
-        AlertDialog.Builder(this).setMessage("Leave the network? Coming back needs a new invite.")
-            .setPositiveButton("Leave") { _, _ -> leave(force = false) }
-            .setNegativeButton("Cancel", null).show()
+        val name = try {
+            membership(folder)?.name ?: return
+        } catch (e: MeshException.Failed) {
+            return tell("Something is wrong", e.reason.sentence())
+        }
+        ask("Leave $name?", "You need a new invite to come back.", "Leave", danger = true) {
+            leave(force = false)
+        }
     }
 
     private fun leave(force: Boolean) {
         MeshVpnService.stop(this)
         inBackground({ leave(folder, force) }) { result ->
             result.onFailure {
-                AlertDialog.Builder(this).setMessage("The hub couldn't be told: ${it.message}")
-                    .setPositiveButton("Leave anyway") { _, _ -> leave(force = true) }
-                    .setNegativeButton("Cancel", null).show()
+                ask(
+                    "Leave without the hub?",
+                    "${it.reason()}. It would keep listing this phone.",
+                    "Leave anyway",
+                    danger = true,
+                ) { leave(force = true) }
             }
         }
     }
@@ -207,20 +282,69 @@ class MainActivity : Activity() {
             val result = runCatching(call)
             main.post {
                 if (worker.isShutdown) return@post
-                showMembership()
                 done(result)
+                update()
             }
         }
     }
 
-    private fun tell(message: String) {
-        AlertDialog.Builder(this).setMessage(message).setPositiveButton("OK", null).show()
+    private fun tell(title: String, message: String) = openSheet(title, message, "OK", false, null)
+
+    private fun ask(
+        question: String,
+        consequence: String,
+        action: String,
+        danger: Boolean = false,
+        confirmed: () -> Unit,
+    ) = openSheet(question, consequence, action, danger, confirmed)
+
+    /** Without anything to confirm, there is nothing to cancel either. */
+    private fun openSheet(
+        title: String,
+        text: String,
+        action: String,
+        danger: Boolean,
+        confirmed: (() -> Unit)?,
+    ) {
+        sheet?.dismiss()
+        sheet = Dialog(this, R.style.Sheet).apply {
+            setContentView(R.layout.sheet)
+            findViewById<TextView>(R.id.question).text = title
+            findViewById<TextView>(R.id.consequence).text = text
+            findViewById<View>(R.id.cancel).apply {
+                visibility = if (confirmed == null) View.GONE else View.VISIBLE
+                setOnClickListener { dismiss() }
+            }
+            findViewById<Button>(R.id.confirm).apply {
+                this.text = action
+                if (danger) {
+                    backgroundTintList = ColorStateList.valueOf(getColor(R.color.danger))
+                    setTextColor(getColor(R.color.on_color))
+                }
+                setOnClickListener { dismiss(); confirmed?.invoke() }
+            }
+            window?.setLayout(MATCH_PARENT, WRAP_CONTENT)
+            window?.setGravity(Gravity.BOTTOM)
+            show()
+        }
     }
 
     private fun turnOn() {
         val consent = VpnService.prepare(this)
         if (consent == null) MeshVpnService.start(this)
         else startActivityForResult(consent, CONSENT)
+        showSwitchAgain()
+    }
+
+    private fun turnOff() {
+        MeshVpnService.stop(this)
+        showSwitchAgain()
+    }
+
+    /** The tap moved the switch, but only the service knows whether it's on. */
+    private fun showSwitchAgain() {
+        shown = null
+        update()
     }
 
     @Deprecated("The replacement is in AndroidX, which this app doesn't need otherwise")
@@ -228,8 +352,13 @@ class MainActivity : Activity() {
         if (request == CONSENT && result == RESULT_OK) MeshVpnService.start(this)
     }
 
+    @Suppress("DEPRECATION") // see drawBehindBars()
     private companion object {
         const val CONSENT = 1
-        const val REFRESH_MS = 1000L
+        const val UPDATE_MS = 1000L
+        const val ASKING = "Asking the hub…"
+        const val HOW_TO_JOIN = "Point your camera at the QR code of an invite and open the link."
+        const val BEHIND_BARS = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
     }
 }

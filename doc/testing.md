@@ -98,6 +98,8 @@ first, so they also show that the app doesn't need them.
 - VPN consent without tapping: `adb shell appops set <package> ACTIVATE_VPN allow`.
 - `sys.boot_completed` comes before the network is up. Wait for a route as well.
 - `am start -W` never returns for an activity without a screen.
+- The screen is read and tapped with `uiautomator dump` and `input tap`, by the ids in
+  `layout/main.xml`. Looks are only checked by eye.
 - Keep a reference to the `ParcelFileDescriptor` of the tunnel for as long as it's used.
   Otherwise the garbage collector closes it, and the tunnel disappears. We avoid this by
   detaching the descriptor and handing it to libtelio.

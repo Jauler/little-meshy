@@ -1,0 +1,14 @@
+<!-- Not an inset, because Switch takes those out again -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:width="60dp"
+        android:height="60dp"
+        android:bottom="10dp"
+        android:end="10dp"
+        android:start="10dp"
+        android:top="10dp">
+        <shape android:shape="oval">
+            <solid android:color="@color/ink" />
+        </shape>
+    </item>
+</layer-list>

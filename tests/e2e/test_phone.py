@@ -1,3 +1,5 @@
+import time
+
 from mesh import one_by_one, wait_until
 
 
@@ -22,6 +24,28 @@ def test_turning_it_off_and_on(phone, mesh):
     phone.stop()
     assert not mesh[0].pings(phone, 1)
     phone.start()
+    assert_reachable(phone, mesh)
+
+
+def test_turning_it_on_right_after_off_wins(phone, mesh):
+    phone.app("off")
+    phone.app("on")
+    time.sleep(3)  # it used to stop once everything was closed
+    assert phone.has_tunnel()
+    assert_reachable(phone, mesh)
+
+
+def test_the_screen_shows_and_controls_it(phone, mesh):
+    phone.open_screen()
+    wait_until(lambda: phone.says("word", "Connected"), 20, "it says that it's connected")
+    assert phone.says("detail", phone.ip)
+    phone.tap("refresh")
+    wait_until(lambda: phone.says("settings", "just now"), 20, "the hub was asked")
+    phone.tap("power")
+    wait_until(lambda: phone.says("word", "Off"), 20, "it says that it's off")
+    assert not phone.has_tunnel()
+    phone.tap("power")
+    wait_until(lambda: phone.says("word", "Connected"), 20, "it's connected again")
     assert_reachable(phone, mesh)
 
 

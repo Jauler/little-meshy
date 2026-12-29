@@ -2,8 +2,8 @@
 //! and tells the hub which settings are in use.
 
 use std::future::Future;
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, SystemTime};
 
 use tokio::sync::Notify;
 use tokio::time::sleep;
@@ -45,11 +45,23 @@ pub trait Hub: Send {
     fn report(&mut self, report: &Report) -> impl Future<Output = Result<(), HubError>> + Send;
 }
 
+/// How the last requests to the hub went
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Contacted {
+    /// A request is on its way
+    pub asking: bool,
+    /// When everything was up to date. Not an `Instant`, as those stand still while a phone
+    /// sleeps.
+    pub updated: Option<SystemTime>,
+    /// Why the hub's last answer is missing
+    pub problem: Option<String>,
+}
+
 /// For the rest of the program, while [`run`] is busy. Cheap to clone.
 #[derive(Clone, Default)]
 pub struct Contact {
     refresh: Arc<Notify>,
-    problem: Arc<Mutex<Option<String>>>,
+    state: Arc<Mutex<Contacted>>,
 }
 
 impl Contact {
@@ -58,21 +70,31 @@ impl Contact {
         self.refresh.notify_one();
     }
 
-    /// Why the hub's last answer is missing
-    pub fn problem(&self) -> Option<String> {
-        let problem = self.problem.lock();
-        problem.unwrap_or_else(PoisonError::into_inner).clone()
+    pub fn state(&self) -> Contacted {
+        self.lock().clone()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Contacted> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn asking(&self) {
+        self.lock().asking = true;
     }
 
     /// Logs only what is new, as requests are repeated
-    fn set(&self, problem: Option<String>) {
-        let mut current = self.problem.lock().unwrap_or_else(PoisonError::into_inner);
-        if *current != problem {
+    fn asked(&self, problem: Option<String>) {
+        let mut state = self.lock();
+        state.asking = false;
+        if problem.is_none() {
+            state.updated = Some(SystemTime::now());
+        }
+        if state.problem != problem {
             match &problem {
                 Some(problem) => warn!("{problem}, will try again"),
                 None => info!("the hub can be reached again"),
             }
-            *current = problem;
+            state.problem = problem;
         }
     }
 }
@@ -131,14 +153,15 @@ pub async fn run<H: Hub>(
     }
     let mut failures = 0;
     loop {
+        contact.asking();
         let wait = match member.ask().await {
             Ok(()) => {
                 failures = 0;
-                contact.set(None);
+                contact.asked(None);
                 member.interval()
             }
             Err(Failed::Hub(e)) => {
-                contact.set(Some(e.to_string()));
+                contact.asked(Some(e.to_string()));
                 let wait = RETRY * 2u32.pow(failures);
                 failures = (failures + 1).min(10);
                 wait.min(member.interval())

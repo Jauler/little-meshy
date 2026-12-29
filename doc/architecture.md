@@ -111,6 +111,18 @@ This is the one place where the layers don't separate cleanly:
   IPv4 address changed (`NetworkTracker`), because reconnecting interrupts connections.
 - Backups are off, since they would copy the private key.
 - `DebugActivity` lets tests control the app through adb. It's only in debug builds.
+- **One screen with only what a phone needs:** on and off, join, leave, refresh settings, and
+  whether it's connected. Everything about other devices belongs on the hub's web page. The
+  Rust status still has peers and links, for `DebugActivity` and the tests.
+- "Connected" means that the relay or any direct path works (`Status::is_connected`), so
+  the app doesn't look broken while only the hub is down.
+- The screen asks for the status every second while it's visible, but draws only changes.
+- Views and drawables of our own instead of AndroidX or Material, to keep the app small.
+  `Switch` removes the margins of an `<inset>` thumb, so the knob is a `<layer-list>`.
+- The color for connected is the one of the launcher icon, so the debug app looks different
+  inside as well.
+- Turning off stops the service with `stopSelf(startId)`. A plain `stopSelf()` also ended a
+  start that came right after it.
 - **No Google Play services**, directly or through a library, so the app also works on
   phones without them. The build fails if one gets in. This rules out Firebase push
   messages for waking the app; anything like that has to go through the mesh.

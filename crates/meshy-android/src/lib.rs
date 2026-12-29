@@ -7,7 +7,7 @@ mod log;
 mod os;
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use meshy_client::{Session, State, NOT_JOINED};
 use meshy_core::engine::{self, Handle, Trigger};
@@ -123,6 +123,28 @@ impl From<status::Status> for Status {
     }
 }
 
+/// What the screen shows while the node runs
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Overview {
+    /// Otherwise it's still connecting
+    pub connected: bool,
+    /// Meant for the user
+    pub problems: Vec<String>,
+    /// The hub is being asked for changes
+    pub asking: bool,
+    /// When the hub last answered, in milliseconds since 1970
+    pub updated: Option<i64>,
+}
+
+/// The network this device is in
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Membership {
+    /// The hub's address
+    pub url: String,
+    /// This device's address. Unknown until the hub answered for the first time.
+    pub ip: Option<String>,
+}
+
 /// How the others see this device
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Member {
@@ -143,12 +165,16 @@ pub fn invite_url(invite: String) -> Result<String, MeshError> {
     Ok(invite.url)
 }
 
-/// The address of the hub this device belongs to, or nothing if it isn't in a network.
+/// Nothing if this device isn't in a network.
 /// `folder` is the app's private storage, here and below.
 #[uniffi::export]
-pub fn membership(folder: String) -> Result<Option<String>, MeshError> {
-    let membership = State::new(folder).membership();
-    Ok(membership.map_err(MeshError::new)?.map(|m| m.url))
+pub fn membership(folder: String) -> Result<Option<Membership>, MeshError> {
+    let state = State::new(folder);
+    let membership = state.membership().map_err(MeshError::new)?;
+    Ok(membership.map(|m| Membership {
+        url: m.url,
+        ip: state.network().map(|n| n.mesh.node.ip.to_string()),
+    }))
 }
 
 /// Blocks until the hub answered
@@ -180,6 +206,11 @@ fn runtime() -> Result<Runtime, MeshError> {
         .thread_name("meshy-core")
         .build()
         .map_err(MeshError::new)
+}
+
+fn milliseconds(time: SystemTime) -> Option<i64> {
+    let since = time.duration_since(UNIX_EPOCH).ok()?;
+    since.as_millis().try_into().ok()
 }
 
 struct ProtectWith(Arc<dyn Platform>);
@@ -248,16 +279,30 @@ impl MeshNode {
         self.session.refresh();
     }
 
-    /// Nothing until the hub answered for the first time, see [`problem`](Self::problem)
+    pub fn overview(&self) -> Option<Overview> {
+        let status = self.block_on(self.session.status()).ok()?.ok()?;
+        let contacted = self.session.contacted();
+        let updated = contacted.updated.and_then(milliseconds);
+        Some(match status {
+            Some(status) => Overview {
+                connected: status.is_connected(),
+                problems: status.problems,
+                asking: contacted.asking,
+                updated,
+            },
+            None => Overview {
+                connected: false,
+                problems: contacted.problem.into_iter().collect(),
+                asking: contacted.asking,
+                updated,
+            },
+        })
+    }
+
+    /// Nothing until the hub answered for the first time
     pub fn status(&self) -> Option<Status> {
         let status = self.block_on(self.session.status()).ok()?.ok()?;
         status.map(Status::from)
-    }
-
-    /// Why there is no status
-    pub fn problem(&self) -> String {
-        let problem = self.block_on(self.session.problem());
-        problem.unwrap_or_else(|e| e.to_string())
     }
 
     /// Returns when the tunnel is closed

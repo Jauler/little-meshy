@@ -3,6 +3,7 @@
 import json
 import subprocess
 import time
+import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
 HERE = Path(__file__).parent
@@ -200,6 +201,30 @@ class Phone(Node):
         wait_until(lambda: read()[0].strip() == str(self.asked), 10, "the app tells its status")
         links = dict(line.split() for line in read()[1:] if line.strip())
         return links[peer.name].lower() if peer.name in links else None
+
+    def open_screen(self):
+        self.run(f"am start -n {self.APP}/lt.meshy.app.MainActivity")
+        wait_until(lambda: self.view("word") is not None, 20, "the screen is there")
+
+    def view(self, name):
+        """Something on the screen by its id, or None"""
+        dumped = self.run("uiautomator dump /data/local/tmp/ui.xml >/dev/null 2>&1"
+                          " && cat /data/local/tmp/ui.xml", check=False)
+        if dumped.returncode or not dumped.stdout.startswith("<"):
+            return None
+        for node in ElementTree.fromstring(dumped.stdout).iter("node"):
+            if node.get("resource-id") == f"{self.APP}:id/{name}":
+                return node
+        return None
+
+    def says(self, name, text):
+        view = self.view(name)
+        return view is not None and text in view.get("text")
+
+    def tap(self, name):
+        bounds = self.view(name).get("bounds")
+        left, top, right, bottom = map(int, bounds.strip("[]").replace("][", ",").split(","))
+        self.run(f"input tap {(left + right) // 2} {(top + bottom) // 2}")
 
     def log(self):
         return self.adb("logcat", "-d", "-s", "meshy:*", "AndroidRuntime:E", check=False).stdout

@@ -1,3 +1,14 @@
 <resources>
+    <!-- Also behind the status while connected. Orange in debug builds. -->
     <color name="launcher_background">#1F5FBF</color>
+
+    <color name="connecting">#475A78</color>
+    <color name="off">#E4E7E9</color>
+    <color name="page">#FFFFFF</color>
+    <color name="sheet">#FFFFFF</color>
+    <color name="ink">#16181A</color>
+    <color name="mute">#565B61</color>
+    <color name="edge">#8A9096</color>
+    <color name="danger">#B3261E</color>
+    <color name="on_color">#FFFFFF</color>
 </resources>

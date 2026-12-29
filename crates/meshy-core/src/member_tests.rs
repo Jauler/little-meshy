@@ -28,6 +28,8 @@ impl Hub for FakeHub {
     async fn network(&mut self, etag: Option<&str>) -> Reply {
         // The test may not listen any more
         let _ = self.calls.send(Call::Network(etag.map(Into::into)));
+        // A real one takes a while, so tests can look in between
+        tokio::task::yield_now().await;
         let reply = self.replies.lock().unwrap().pop_front();
         reply.unwrap_or(Ok(Answer::Unchanged))
     }
@@ -142,7 +144,8 @@ async fn the_network_from_last_time_works_without_the_hub() {
     let mut pauses = vec![];
     for _ in 0..3 {
         pauses.push(test.pause().await.as_secs());
-        assert_eq!(test.contact.problem().as_deref(), Some("no route"));
+        assert_eq!(test.contact.state().problem.as_deref(), Some("no route"));
+        assert_eq!(test.contact.state().updated, None);
     }
     assert_eq!(pauses, [10, 20, 40]);
 
@@ -150,9 +153,24 @@ async fn the_network_from_last_time_works_without_the_hub() {
     test.hub.replies.lock().unwrap().push_back(changed(&saved));
     test.pause().await;
     assert_eq!(test.next().await, report(&saved, None));
-    assert_eq!(test.contact.problem(), None);
+    assert_eq!(test.contact.state().problem, None);
     assert!(test.os.log().is_empty());
     assert!(test.saved.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn it_tells_when_the_hub_was_asked() {
+    let wanted = current(&[1, 2], serde_json::json!({}));
+    let mut test = start(None, [changed(&wanted)]);
+    assert_eq!(test.contact.state(), Contacted::default());
+    test.next().await;
+    assert!(test.contact.state().asking);
+    test.next().await;
+    // Lets it get the answer to its report
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let state = test.contact.state();
+    assert!(!state.asking && state.problem.is_none());
+    assert!(state.updated.unwrap() <= SystemTime::now());
 }
 
 #[tokio::test(start_paused = true)]
@@ -170,7 +188,7 @@ async fn pauses_never_get_longer_than_the_interval() {
     for _ in 0..19 {
         assert!(test.pause().await <= Duration::from_secs(300));
     }
-    let problem = test.contact.problem().unwrap();
+    let problem = test.contact.state().problem.unwrap();
     assert!(problem.contains("isn't a member"), "{problem}");
 }
 
@@ -199,7 +217,12 @@ async fn an_answer_for_another_device_is_not_used() {
     let mut test = start(None, [changed(&current(&[2, 1], serde_json::json!({})))]);
     test.next().await;
     sleep(Duration::from_secs(1)).await;
-    assert!(test.contact.problem().unwrap().contains("another device"));
+    assert!(test
+        .contact
+        .state()
+        .problem
+        .unwrap()
+        .contains("another device"));
     assert_eq!(test.engine.status().await.unwrap(), None);
 }
 

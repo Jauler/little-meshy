@@ -9,12 +9,13 @@
         android:dataExtractionRules="@xml/no_backup"
         android:icon="@mipmap/ic_launcher"
         android:label="little-meshy"
-        android:theme="@android:style/Theme.DeviceDefault.Light">
+        android:theme="@style/App">
         <!-- One instance, so that a link opens the screen that is there already -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTask">
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

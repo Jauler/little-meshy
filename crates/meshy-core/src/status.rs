@@ -56,9 +56,43 @@ pub struct Status {
     pub problems: Vec<String>,
 }
 
+impl Status {
+    /// Whether this device can reach others. Not that it does: they may all be off.
+    pub fn is_connected(&self) -> bool {
+        self.relay_connected || self.peers.iter().any(|p| p.link == Link::Direct)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keys::SecretKey;
+
+    #[test]
+    fn a_relay_or_a_direct_link_is_enough_to_be_connected() {
+        let key = SecretKey::generate().unwrap().public();
+        let status = |relay_connected, link| Status {
+            name: "a".into(),
+            ip: Ipv4Addr::LOCALHOST,
+            key,
+            tunnel: None,
+            relay_connected,
+            peers: vec![PeerStatus {
+                name: "b".into(),
+                ip: Ipv4Addr::LOCALHOST,
+                key,
+                link,
+                endpoint: None,
+            }],
+            settings_problem: None,
+            problems: vec![],
+        };
+        assert!(status(true, Link::Offline).is_connected());
+        assert!(status(false, Link::Direct).is_connected());
+        // Left over from before the relay was lost
+        assert!(!status(false, Link::Relay).is_connected());
+        assert!(!status(false, Link::Idle).is_connected());
+    }
 
     #[test]
     fn links_have_the_same_names_for_people_and_programs() {

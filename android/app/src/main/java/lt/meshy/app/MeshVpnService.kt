@@ -14,6 +14,7 @@ import java.net.Inet4Address
 import java.util.concurrent.Executors
 import uniffi.meshy_android.MeshException
 import uniffi.meshy_android.MeshNode
+import uniffi.meshy_android.Overview
 import uniffi.meshy_android.Platform
 import uniffi.meshy_android.Status
 import uniffi.meshy_android.TunnelSettings
@@ -45,29 +46,34 @@ class MeshVpnService : VpnService(), Platform {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             Log.d(TAG, "asked to stop")
-            worker.execute { stopNode(); stopSelf() }
+            // With the id, it goes on if it was turned on again in the meantime
+            worker.execute { stopNode(); stopSelf(startId) }
             return START_NOT_STICKY
         }
         Log.d(TAG, "asked to start, again=${intent == null}")
-        worker.execute(::startNode)
+        isOn = true
+        worker.execute { startNode(startId) }
         return START_STICKY
     }
 
-    private fun startNode() {
+    private fun startNode(startId: Int) {
         try {
             val running = node
             if (running != null) running.refresh()
             else node = MeshNode.start(filesDir.path, this)
             lastError = null
         } catch (e: MeshException.Failed) {
-            fail(e.reason)
+            fail(e.reason, startId)
         }
     }
 
-    private fun fail(reason: String) {
+    private fun fail(reason: String, startId: Int) {
         Log.e(TAG, "can't start: $reason")
         lastError = reason
-        if (node == null) stopSelf()
+        if (node == null) {
+            isOn = false
+            stopSelf(startId)
+        }
     }
 
     private fun stopNode() {
@@ -78,11 +84,13 @@ class MeshVpnService : VpnService(), Platform {
     /** The user turned on another VPN, or turned this one off in the system settings. */
     override fun onRevoke() {
         Log.i(TAG, "the VPN was turned off by the system")
+        isOn = false
         worker.execute { stopNode(); stopSelf() }
     }
 
     override fun onDestroy() {
         current = null
+        isOn = false
         connectivity.unregisterNetworkCallback(networkCallback)
         worker.execute(::stopNode)
         worker.shutdown()
@@ -145,20 +153,26 @@ class MeshVpnService : VpnService(), Platform {
         var lastError: String? = null
             private set
 
-        val isRunning get() = current?.node != null
+        /** Whether it should run. Starting takes a moment. */
+        @Volatile
+        var isOn = false
+            private set
 
         /** Blocks, so don't call it on the main thread. */
         fun status(): Status? = current?.node?.status()
 
-        /** Why there is no status. Blocks as well. */
-        fun problem(): String? = lastError ?: current?.node?.problem()
+        /** For the screen. Blocks as well. */
+        fun overview(): Overview? = current?.node?.overview()
 
         /** Makes a running node ask the hub for changes. */
         fun start(context: Context) {
+            isOn = true
+            lastError = null
             context.startService(Intent(context, MeshVpnService::class.java))
         }
 
         fun stop(context: Context) {
+            isOn = false
             if (current == null) return
             context.startService(
                 Intent(context, MeshVpnService::class.java).setAction(ACTION_STOP)

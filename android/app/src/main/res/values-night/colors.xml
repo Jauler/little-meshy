@@ -1,0 +1,8 @@
+<resources>
+    <color name="off">#25292D</color>
+    <color name="page">#131517</color>
+    <color name="sheet">#1C1F22</color>
+    <color name="ink">#ECEEF0</color>
+    <color name="mute">#9BA1A7</color>
+    <color name="edge">#7D848A</color>
+</resources>
