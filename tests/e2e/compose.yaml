@@ -25,12 +25,27 @@ services:
   kernel2: *node
   neptun1: *node
   neptun2: *node
+  # Only with ./dev e2e --android
+  phone:
+    profiles: [android]
+    build: { context: ., target: android }
+    image: meshy-e2e-android
+    init: true
+    stop_grace_period: 1s
+    mem_limit: 5g
+    devices: [/dev/kvm]
+    volumes:
+      - ${ANDROID_HOME:-~/Android/Sdk}:/sdk:ro
+      - ../../android/app/build/outputs/apk/debug:/apk:ro
+      - ${MESHY_ETC}:/etc/meshy:ro
+    networks: [lan]
 
 networks:
   # Without a gateway to the outside, so nothing can depend on the internet
   lan:
     internal: true
-    ipam: { config: [{ subnet: 10.77.0.0/24 }] }
+    # Automatic addresses stay clear of the fixed one
+    ipam: { config: [{ subnet: 10.77.0.0/24, ip_range: 10.77.0.128/25 }] }
 
 volumes:
   build-cache: { external: true, name: meshy-build-cache }

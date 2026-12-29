@@ -10,8 +10,9 @@ HERE = Path(__file__).parent
 RELAY = '[[relay]]\nhost = "10.77.0.2"\nip = "10.77.0.2"\nport = 8765\ntls = false\n'
 
 
-def run(*command, check=True, **options):
-    result = subprocess.run(command, capture_output=True, text=True, **options)
+def run(*command, check=True, timeout=30, **options):
+    result = subprocess.run(
+        command, capture_output=True, text=True, timeout=timeout, **options)
     if check and result.returncode:
         raise AssertionError(f"{command} failed:\n{result.stdout}{result.stderr}")
     return result
@@ -19,7 +20,9 @@ def run(*command, check=True, **options):
 
 def compose(etc, *arguments):
     environment = os.environ | {"MESHY_ETC": str(etc)}
-    return run("docker", "compose", "-f", HERE / "compose.yaml", *arguments, env=environment)
+    command = ["docker", "compose", "-f", HERE / "compose.yaml", *arguments]
+    # Long enough to build the images the first time
+    return run(*command, env=environment, timeout=900)
 
 
 def wait_until(condition, seconds, what):
@@ -74,6 +77,60 @@ class Node:
 
     def log(self):
         return self.run("cat /tmp/log", check=False).stdout
+
+
+class Phone(Node):
+    """The Android app in an emulator. Commands run inside the emulated phone."""
+
+    APP = "lt.meshy.app"
+
+    def adb(self, *arguments, check=True):
+        return run("docker", "exec", self.container, "adb", *arguments, check=check)
+
+    def run(self, command, check=True):
+        return self.adb("shell", command, check=check)
+
+    def app(self, what, **extras):
+        extras = "".join(f" --es {k} {v}" for k, v in extras.items())
+        self.run(f"am start -n {self.APP}/.DebugActivity --es do {what}{extras}")
+
+    def boot(self):
+        booted = lambda: "1" in self.run("getprop sys.boot_completed", check=False).stdout
+        wait_until(booted, 120, "the phone starts")
+        online = lambda: self.run("ip route get 10.77.0.2", check=False).returncode == 0
+        wait_until(online, 30, "the phone is online")
+        # The app has to work without them
+        self.run("pm disable-user --user 0 com.google.android.gms")
+        self.adb("install", "/apk/app-debug.apk")
+        self.run(f"appops set {self.APP} ACTIVATE_VPN allow")
+
+    def init(self):
+        self.app("entry", name=self.name, ip=self.ip)
+        read = f"run-as {self.APP} cat files/entry.toml"
+        wait_until(lambda: self.run(read, check=False).returncode == 0, 10, "the entry is written")
+        self.block = self.run(read).stdout
+
+    def import_network(self):
+        self.adb("push", "/etc/meshy/network.toml", "/data/local/tmp/network.toml")
+        self.run(f"run-as {self.APP} cp /data/local/tmp/network.toml files/network.toml")
+
+    def start(self):
+        self.app("on")
+        wait_until(self.has_tunnel, 15, "the tunnel is open")
+
+    def stop(self):
+        self.app("off")
+        wait_until(lambda: not self.has_tunnel(), 15, "the tunnel is closed")
+
+    def has_tunnel(self):
+        return self.ip in self.run("ip -4 addr show", check=False).stdout
+
+    def link(self, peer):
+        lines = [l for l in self.log().splitlines() if f"connection changed peer={peer.name} " in l]
+        return lines[-1].split("link=")[1].split()[0] if lines else None
+
+    def log(self):
+        return self.adb("logcat", "-d", "-s", "meshy:*", "AndroidRuntime:E", check=False).stdout
 
 
 class Network:

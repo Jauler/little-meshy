@@ -43,6 +43,11 @@ panic = "abort"
 [profile.dev]
 debug = "line-tables-only"
 panic = "abort"
+# Together these two took more than 10 GB, for builds that are hardly faster
+incremental = false
+
+[profile.dev.package."*"]
+debug = false
 
 # Patches only apply from the workspace root, so libtelio's has to be repeated here
 [patch.crates-io]

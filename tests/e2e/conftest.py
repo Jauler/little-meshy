@@ -2,7 +2,7 @@ import subprocess
 
 import pytest
 
-from mesh import HERE, Network, Node, compose, run
+from mesh import HERE, Network, Node, Phone, compose
 
 NAMES = ["kernel1", "kernel2", "neptun1", "neptun2"]
 
@@ -18,10 +18,12 @@ def etc(tmp_path_factory):
 def containers(etc, request):
     subprocess.run([HERE / "../../dev", "run", "cargo", "build", "--locked", "-qp", "meshyd"],
                    check=True)
-    compose(etc, "up", "--detach", "--quiet-pull")
+    # The phone boots while the Linux tests run
+    android = ["--profile", "android"] if request.config.getoption("--android") else []
+    compose(etc, *android, "up", "--detach", "--quiet-pull")
     yield
     if not request.config.getoption("--keep"):
-        compose(etc, "down", "--volumes")
+        compose(etc, *android, "down", "--volumes")
 
 
 @pytest.fixture(scope="session")
@@ -41,7 +43,24 @@ def mesh(network):
     return nodes
 
 
+@pytest.fixture(scope="session")
+def phone(mesh, network, request):
+    """Added to the network while the other nodes are running"""
+    if not request.config.getoption("--android"):
+        pytest.skip("needs --android")
+    phone = Phone("phone", "100.64.1.9")
+    phone.boot()
+    phone.init()
+    network.write([*mesh, phone])
+    for node in mesh:
+        node.run("meshy reload")
+    phone.import_network()
+    phone.start()
+    return phone
+
+
 def pytest_addoption(parser):
+    parser.addoption("--android", action="store_true", help="add an emulated phone")
     parser.addoption("--keep", action="store_true", help="leave the containers running")
 
 
@@ -52,6 +71,7 @@ def pytest_runtest_makereport(item, call):
     report = outcome.get_result()
     nodes = item.funcargs.get("mesh")
     if report.failed and nodes:
-        for node in nodes:
+        phone = item.funcargs.get("phone")
+        for node in [*nodes, *([phone] if phone else [])]:
             tail = "\n".join(node.log().splitlines()[-60:])
             report.sections.append((f"log of {node}", tail))

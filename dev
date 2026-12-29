@@ -8,7 +8,8 @@ usage() {
 ./dev check          everything that has to pass before a commit
 ./dev test [args]    unit tests, e.g. ./dev test -p meshy-core
 ./dev cov            unit tests of meshy-core; fails when coverage is incomplete
-./dev e2e [args]     several nodes in containers, e.g. ./dev e2e -k relay --keep
+./dev e2e [args]     several nodes in containers, e.g. ./dev e2e -k relay --keep;
+                     --android adds a phone, build the app first
 ./dev lint           formatting and clippy
 ./dev android        native libraries, Kotlin bindings and the debug APK
 ./dev run <cmd>      any command in the Linux build container

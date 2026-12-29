@@ -1,0 +1,26 @@
+#!/bin/sh
+# Runs an Android 11 phone without a screen. Its virtual device only lives as long as the
+# container.
+set -eu
+mkdir -p /avd/phone.avd
+cat > /avd/phone.ini <<'I'
+avd.ini.encoding=UTF-8
+path=/avd/phone.avd
+target=android-30
+I
+cat > /avd/phone.avd/config.ini <<'I'
+AvdId=phone
+PlayStore.enabled=false
+abi.type=x86_64
+hw.cpu.arch=x86_64
+hw.cpu.ncore=2
+hw.ramSize=2048
+hw.lcd.width=480
+hw.lcd.height=800
+hw.lcd.density=160
+image.sysdir.1=system-images/android-30/google_apis/x86_64/
+tag.id=google_apis
+disk.dataPartition.size=2G
+I
+exec emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
+    -gpu swiftshader_indirect -memory 2048 -cores 2
