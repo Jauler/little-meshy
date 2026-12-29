@@ -4,3 +4,6 @@ Say where it is and how it was found (seen, or only read in code).
 - libtelio: one invalid entry in routed_subnets skips the whole peer, with only a log warning (read in code)
 - libtelio: an exit node claiming exactly the same subnet as another peer blocks all peer updates until resolved (read in code)
 - libtelio: "cargo test -p telio-relay" alone doesn't compile in v8.1.3, works together with telio-core (seen, upstream)
+- libtelio starcast: NAT rewrites the source port of multicast, so real mDNS (Avahi) rejects it; works when the port stays 5353 (seen in lab)
+- libtelio starcast: only the inner source IP is checked, so a peer can forge it, bypass allow_multicast and send UDP to any address, including LANs behind the receiver (seen in lab)
+- libtelio starcast: multicast packets above the tunnel MTU are lost with neptun and arrive corrupted with linux-native (seen in lab)
