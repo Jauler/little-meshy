@@ -15,4 +15,5 @@ or, in an existing checkout:
 
 ## Layout
 
-- `libtelio/`: submodule, pinned to a release tag
+- `doc/`: decisions and inner workings, written for agents
+- `libtelio/`: submodule with our patches on top of v8.1.3
