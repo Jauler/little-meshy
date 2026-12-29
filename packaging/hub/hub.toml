@@ -1,0 +1,6 @@
+url = "https://mesh.example.com"
+public_ip = "192.0.2.1"
+
+# Inside the container, compose.yaml decides who reaches them
+listen = "0.0.0.0:8080"
+web_listen = "0.0.0.0:8081"

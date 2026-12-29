@@ -207,6 +207,9 @@ impl Settings {
                 "derp_keepalive": self.relay_wake_minutes.saturating_mul(60),
                 "tcp_keepalive": self.relay_tcp_keepalive_secs,
                 "enable_polling": false,
+                // Android's own need Java code to set them up, and small Linux systems
+                // have none. Asking the hub also uses built-in ones.
+                "use_built_in_root_certificates": true,
             },
             "multicast": self.multicast,
         });
@@ -246,7 +249,12 @@ mod tests {
                     {"vpn": null, "proxying": null, "stun": null, "direct": 25},
                 "polling": {"wireguard_polling_period": 1000},
             },
-            "derp": {"tcp_keepalive": 600, "derp_keepalive": 600, "enable_polling": false},
+            "derp": {
+                "tcp_keepalive": 600,
+                "derp_keepalive": 600,
+                "enable_polling": false,
+                "use_built_in_root_certificates": true,
+            },
             "direct": {
                 "providers": ["local", "stun", "upnp"],
                 "endpoint_interval_secs": 120,

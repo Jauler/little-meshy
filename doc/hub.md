@@ -4,7 +4,7 @@
 that have no direct path. It runs on a public server, behind nginx.
 
 Status: it works, with `meshyd` and the app. Missing: answering STUN ([stun.md](stun.md)),
-traffic and paths on the web page, and a package or setup for the server.
+and traffic and paths on the web page.
 
 ## Trying it
 
@@ -147,35 +147,29 @@ How it works:
   libtelio ignores it, and it would wake a phone for nothing.
 - libtelio's requests for the state of other peers (`enable_polling`) aren't answered.
 
-### nginx
+## On a server
 
-```nginx
-location /v1/ { proxy_pass http://127.0.0.1:8080; }
-location = /derp {
-    proxy_pass http://127.0.0.1:8080;
-    proxy_http_version 1.1;
-    proxy_set_header Upgrade $http_upgrade;
-    proxy_set_header Connection "upgrade";
-    proxy_set_header Keep-Alive $http_keep_alive;
-    proxy_read_timeout 1h;
-    proxy_send_timeout 1h;
-}
-```
+`packaging/hub` has everything: a Compose file, the hub's settings, and a site for nginx.
+nginx runs on the server itself and handles TLS, the hub in a container without root rights.
+
+1. `./dev hub` builds the image. `docker save meshy-hub | gzip | ssh server 'gunzip | docker load'`
+   copies it. **Rejected: building on the server**, which would need Rust and the sources there.
+2. Copy `compose.yaml` and `hub.toml` into a folder and adapt the latter. Create `state` in it,
+   owned by user 10001.
+3. `docker compose up -d`. The same command installs a newer image after repeating step 1.
+4. `htpasswd -Bc /etc/nginx/meshy.htpasswd admin`, readable for nginx only.
+5. Copy `nginx.conf` to `sites-enabled`, set the name, reload nginx, then
+   `certbot --nginx -d <name>`.
+
+Then `docker compose exec hub meshy-hub invite laptop`, or the web page. Only TCP 80 and 443
+have to be open. STUN will need two UDP ports.
+
+About nginx:
 
 - **nginx drops `Keep-Alive` unless told otherwise** (tested). Then the relay doesn't learn
   what the device wants and sends something every minute.
 - The timeouts must be longer than the 30 minutes a device can ask for.
 - Don't set `so_keepalive` to something short, as that would wake phones. It's off by default.
-
-The web page, with a password file made by `htpasswd -c /etc/nginx/meshy.htpasswd admin`:
-
-```nginx
-location /admin {
-    auth_basic "meshy";
-    auth_basic_user_file /etc/nginx/meshy.htpasswd;
-    proxy_pass http://127.0.0.1:8081;
-}
-```
 
 ## Tested
 
@@ -192,4 +186,10 @@ relaying. By hand, with nginx and `meshyd` in containers:
 - The web page in Chromium, by hand with a script: every button, both colour schemes, widths
   of 390 and 1280 pixels, and the QR code with another reader. It has no automatic tests.
 
-Not tested: TLS in nginx, the password in front of the web page, real networks, a real phone with its camera.
+On a real server with TLS, by hand: two Linux nodes and the emulated phone joined and reached
+each other through the relay, and the web page asked for its password. This found that TLS
+relays didn't work on Android or without `ca-certificates`, as libtelio looks for the
+system's root certificates. `Settings::features` now selects its built-in ones. The E2E tests
+have no TLS, so they can't notice this.
+
+Not tested: a real phone with its camera.

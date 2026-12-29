@@ -8,8 +8,7 @@ other directly or through it. LAN access isn't implemented yet.
 
 ## Trying it
 
-One server that everyone can reach runs the hub, which has no package yet, see
-[doc/hub.md](doc/hub.md). Create an invite for each device there, or on its web page:
+One server that everyone can reach runs the hub, see [doc/hub.md](doc/hub.md#on-a-server). Create an invite for each device there, or on its web page:
 
     meshy-hub invite laptop
 

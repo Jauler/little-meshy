@@ -14,6 +14,7 @@ usage() {
 ./dev web            the hub's web page, which the next build of the hub includes
 ./dev types          the types the web page gets from the Rust code
 ./dev deb            the Debian package, in dist/
+./dev hub            the hub's container image "meshy-hub", for a server
 ./dev android        native libraries, Kotlin bindings and the debug APK
 ./dev android release
                      the same for the release APK, not signed
@@ -59,6 +60,14 @@ tests() {
         in_container linux unshare -rn sh -c 'ip link set lo up && exec cargo test --locked "$@"' sh "$@"
 }
 
+# The program comes out of the build cache through stdin, so no other file gets into the image
+hub() {
+    web
+    in_container linux cargo build --locked --release -qp meshy-hub
+    in_container linux sh -c 'tar -c -C packaging/hub Dockerfile -C "$CARGO_TARGET_DIR/release" meshy-hub' |
+        docker build -q -t meshy-hub -
+}
+
 cmd=${1:-help}; [ $# -gt 0 ] && shift
 case $cmd in
     test) tests "$@" ;;
@@ -69,6 +78,7 @@ case $cmd in
     types) types ;;
     check) web; fmt; clippy; tests --workspace; cov ;;
     deb) in_container linux packaging/deb.sh ;;
+    hub) hub ;;
     android) in_container android android/build.sh "$@" ;;
     run) in_container linux "$@" ;;
     run-android) in_container android "$@" ;;
