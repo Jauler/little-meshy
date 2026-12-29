@@ -75,6 +75,11 @@ The nodes join a real `meshy-hub`, which is also their relay. Its settings make 
 permanent and dead ones noticed quickly; `Hub.SETTINGS` in `mesh.py`. Tests for the battery
 settings change them and put them back.
 
+Let nodes connect one by one, with `one_by_one` in `mesh.py`. All containers share the
+WireGuard of the host's kernel, and when both ends start a handshake at the same moment, each
+cancels the other's, over and over. Two nodes were without a session for more than 15 s,
+while libtelio called them connected, as it only looks at received bytes.
+
 On the phone, ask the app for its status, don't search its log: Android drops lines when
 there are many, and a test once failed because of that.
 

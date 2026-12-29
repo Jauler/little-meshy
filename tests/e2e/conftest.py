@@ -2,7 +2,7 @@ import subprocess
 
 import pytest
 
-from mesh import HERE, Hub, Node, Phone, compose
+from mesh import HERE, Hub, Node, Phone, compose, one_by_one
 
 NAMES = ["kernel1", "kernel2", "neptun1", "neptun2"]
 
@@ -34,7 +34,7 @@ def mesh(hub):
     for node in nodes:
         node.start()
         node.join(hub)
-    for node in nodes:
+    for node in one_by_one(nodes):
         node.refresh()
     return nodes
 
@@ -47,7 +47,7 @@ def phone(mesh, hub, request):
     phone = Phone("phone")
     phone.boot()
     phone.join(hub)
-    for node in mesh:
+    for node in one_by_one(mesh):
         node.refresh()
     phone.start()
     return phone

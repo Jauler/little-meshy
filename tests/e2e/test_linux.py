@@ -1,6 +1,6 @@
 from itertools import combinations, permutations
 
-from mesh import wait_until
+from mesh import one_by_one, wait_until
 
 ROUTES = "ip route show table 1000"
 BLOCK = "iptables -{} OUTPUT -o eth0 -p udp -j DROP"
@@ -52,7 +52,7 @@ def test_a_node_leaves_and_joins_again(mesh, hub):
     old = mesh[3].ip
     mesh[3].join(hub)
     assert mesh[3].ip != old
-    for node in mesh[:3]:
+    for node in one_by_one(mesh[:3]):
         node.refresh()
     wait_until(lambda: mesh[0].pings(mesh[3], 1), 30, "the node is back")
     assert mesh[0].run("pgrep -x meshyd").stdout == pid
@@ -65,7 +65,7 @@ def test_a_removed_node_is_told(mesh, hub):
     wait_until(told, 5, "the node knows that it was removed")
     mesh[2].run("meshy leave")
     mesh[2].join(hub)
-    for node in mesh:
+    for node in one_by_one(mesh):
         node.refresh()
     wait_until(lambda: all_linked(mesh, "direct"), 60, "the node is back")
 
@@ -103,7 +103,7 @@ def test_direct_paths_only_while_busy(mesh, hub):
     hub.set(direct="busy", idle_timeout_secs=15, keepalive_direct_secs=25,
             keepalive_relayed_secs=0)
     try:
-        for node in mesh:
+        for node in one_by_one(mesh):
             node.refresh()
         wait_until(lambda: all_linked(mesh, "idle"), 60, "nobody talks")
         a, b = mesh[1], mesh[2]
@@ -115,7 +115,7 @@ def test_direct_paths_only_while_busy(mesh, hub):
         assert_all_ping((a, b))
     finally:
         hub.set()
-        for node in mesh:
+        for node in one_by_one(mesh):
             node.refresh()
     wait_until(lambda: all_linked(mesh, "direct"), 60, "all are direct again")
 
@@ -158,7 +158,7 @@ def test_the_relay_is_used_while_udp_is_blocked(mesh):
     for node in pair:
         node.stop()
         node.run(BLOCK.format("A"))
-    for node in pair:
+    for node in one_by_one(pair):
         node.start()
     wait_until(lambda: all_linked(pair, "relay"), 30, "the relay is used")
     assert_all_ping(pair)

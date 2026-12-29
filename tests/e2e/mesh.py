@@ -31,6 +31,15 @@ def wait_until(condition, seconds, what):
     return time.monotonic() - start
 
 
+def one_by_one(nodes):
+    """For whatever makes nodes connect to each other. Containers share the host's WireGuard,
+    and its handshakes can cancel each other for a long time when both ends start at once."""
+    for i, node in enumerate(nodes):
+        if i:
+            time.sleep(2)
+        yield node
+
+
 class Container:
     def __init__(self, name):
         self.name = name

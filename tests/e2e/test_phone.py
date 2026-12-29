@@ -1,4 +1,4 @@
-from mesh import wait_until
+from mesh import one_by_one, wait_until
 
 
 def assert_reachable(phone, mesh):
@@ -40,7 +40,7 @@ def test_changes_at_the_hub_arrive(phone, mesh, hub):
     assert phone.pings(mesh[0])
     mesh[3].join(hub)
     phone.refresh()
-    for node in mesh[:3]:
+    for node in one_by_one(mesh[:3]):
         node.refresh()
     assert_reachable(phone, mesh)
 
