@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -8,6 +9,7 @@ use super::*;
 use crate::config::tests::{network, secret};
 use crate::engine::tests::{spawn, Fake};
 use crate::settings::Settings;
+use crate::status::Link;
 
 type Reply = Result<Answer, HubError>;
 
@@ -16,6 +18,9 @@ type Reply = Result<Answer, HubError>;
 struct FakeHub {
     replies: Arc<Mutex<VecDeque<Reply>>>,
     calls: mpsc::UnboundedSender<Call>,
+    /// What it was told, and whether it takes it
+    traffic: Arc<Mutex<Vec<Traffic>>>,
+    is_old: Arc<AtomicBool>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -33,6 +38,13 @@ impl Hub for FakeHub {
         let reply = self.replies.lock().unwrap().pop_front();
         reply.unwrap_or(Ok(Answer::Unchanged))
     }
+    async fn traffic(&mut self, traffic: &Traffic) -> Result<(), HubError> {
+        self.traffic.lock().unwrap().push(traffic.clone());
+        if self.is_old.load(Ordering::Relaxed) {
+            return Err(HubError::Other("there is nothing here".into()));
+        }
+        Ok(())
+    }
     async fn report(&mut self, report: &Report) -> Result<(), HubError> {
         let _ = self.calls.send(Call::Report(report.clone()));
         Ok(())
@@ -49,19 +61,23 @@ struct Test {
     _tasks: [JoinHandle<()>; 2],
 }
 
+/// The same type for all tests, or coverage takes them for separate code
+fn saver(store: Arc<Mutex<Vec<Current>>>) -> impl FnMut(&Current) + Send {
+    move |current| store.lock().unwrap().push(current.clone())
+}
+
 fn start(saved: Option<Current>, replies: impl IntoIterator<Item = Reply>) -> Test {
     let (engine, os, task) = spawn();
     let (sender, calls) = mpsc::unbounded_channel();
     let hub = FakeHub {
         replies: Arc::new(Mutex::new(replies.into_iter().collect())),
         calls: sender,
+        traffic: Arc::default(),
+        is_old: Arc::default(),
     };
     let contact = Contact::default();
     let store = Arc::new(Mutex::new(vec![]));
-    let save = {
-        let store = store.clone();
-        move |current: &Current| store.lock().unwrap().push(current.clone())
-    };
+    let save = saver(store.clone());
     let (handle, contact2) = (engine.clone(), contact.clone());
     let member = run(hub.clone(), secret(1), saved, handle, contact2, save);
     Test {
@@ -213,6 +229,36 @@ async fn nothing_is_reported_before_the_tunnel_runs() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn traffic_is_told_until_the_hub_takes_it() {
+    let wanted = current(&[1, 2], serde_json::json!({}));
+    let mut test = start(None, [changed(&wanted)]);
+    test.hub.is_old.store(true, Ordering::Relaxed);
+    test.os.link(2, Link::Direct);
+    test.pause().await;
+    let minute = || sleep(Duration::from_secs(60));
+    minute().await;
+    test.os.carry(2, 1_000_000, 0);
+    test.pause().await;
+    minute().await;
+    test.os.carry(2, 5_000, 0);
+    test.pause().await;
+    minute().await;
+    test.hub.is_old.store(false, Ordering::Relaxed);
+    assert_eq!(test.contact.state().problem, None, "nothing else suffers");
+    test.pause().await;
+    test.pause().await;
+    minute().await;
+
+    let told = std::mem::take(&mut *test.hub.traffic.lock().unwrap());
+    let told: Vec<_> = told.iter().map(|t| &t.peers[0]).collect();
+    assert_eq!(told[0].key, secret(2).public());
+    let sent: Vec<_> = told.iter().map(|p| p.direct.sent).collect();
+    assert_eq!(sent, [0, 1_000_000, 1_005_000, 1_005_000, 1_005_000]);
+    let peaks: Vec<_> = told.iter().map(|p| p.peak.sent).collect();
+    assert_eq!(peaks, [0, 100_000, 100_000, 100_000, 0], "told once");
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_answer_for_another_device_is_not_used() {
     let mut test = start(None, [changed(&current(&[2, 1], serde_json::json!({})))]);
     test.next().await;
@@ -232,6 +278,7 @@ async fn it_ends_with_the_engine() {
         let (engine, inbox) = crate::engine::queue();
         drop(inbox);
         let hub = start(None, []).hub;
-        run(hub, secret(1), saved, engine, Contact::default(), |_| {}).await;
+        let save = saver(Arc::default());
+        run(hub, secret(1), saved, engine, Contact::default(), save).await;
     }
 }

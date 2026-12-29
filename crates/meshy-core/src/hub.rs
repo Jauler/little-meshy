@@ -5,6 +5,7 @@
 //! | `POST /v1/members` | [`Join`] | [`Node`], the new member |
 //! | `GET /v1/network` | | [`Current`], as the caller sees it |
 //! | `PUT /v1/members/{key}/report` | [`Report`] | nothing |
+//! | `PUT /v1/members/{key}/traffic` | [`Traffic`](crate::traffic::Traffic) | nothing |
 //! | `DELETE /v1/members/{key}` | | nothing |
 //!
 //! Anything that goes wrong is answered with a [`Problem`]. All requests except joining

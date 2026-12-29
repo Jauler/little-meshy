@@ -185,6 +185,7 @@ async fn run(socket: &Path, config: &Path, state: &Path, log: Option<String>) ->
         invite_lifetime: Time::from(settings.invite_hours) * 3600,
         store: Mutex::new(store),
         reports: Mutex::default(),
+        links: Mutex::default(),
         members_changed: Notify::default(),
         now,
         started_at: now(),
@@ -354,6 +355,7 @@ mod tests {
             on_relay: n == 3,
             overrides: Default::default(),
             applied: api::SettingsUse::Unknown,
+            links: None,
         };
         let invite = OpenInvite {
             id: "x".into(),
@@ -433,6 +435,7 @@ mod tests {
             invite_lifetime: 3600,
             store: Mutex::new(Store::open(&folder.0.join("hub.db")).unwrap()),
             reports: Mutex::default(),
+            links: Mutex::default(),
             members_changed: Notify::default(),
             now,
             started_at: 0,

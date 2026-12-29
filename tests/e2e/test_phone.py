@@ -20,6 +20,13 @@ def test_the_phone_connects_directly(phone, mesh):
     assert_reachable(phone, mesh)
 
 
+def test_the_phone_reports_its_paths_and_traffic(phone, mesh, hub):
+    traffic = hub.traffic(phone, mesh[0])
+    assert traffic["direct", "sent"] > 0 and traffic["direct", "received"] > 0
+    links = {p["key"]: p["link"] for p in hub.member(phone)["links"]["peers"]}
+    assert links[hub.member(mesh[0])["key"]] == "direct"
+
+
 def test_turning_it_off_and_on(phone, mesh):
     phone.stop()
     assert not mesh[0].pings(phone, 1)

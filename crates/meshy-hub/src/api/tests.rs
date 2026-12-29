@@ -88,6 +88,7 @@ impl TestHub {
             invite_lifetime: 3600,
             store: Mutex::new(Store::open(&folder.0.join("hub.db")).unwrap()),
             reports: Mutex::default(),
+            links: Mutex::default(),
             members_changed: Notify::default(),
             now: || 1000,
             started_at: 500,
@@ -567,16 +568,25 @@ async fn the_web_page_cannot_be_used_by_other_websites() {
 /// The web page is written against these types. Run with `UPDATE_TYPES=1` to write them.
 #[test]
 fn the_web_page_knows_the_current_types() {
+    use crate::store::{DeviceTraffic, Paths};
     use meshy_core::settings::{Direct, Provider};
+    use meshy_core::traffic::Bytes;
     use ts_rs::{Config, TS};
     let config = Config::default();
     let types = [
         Direct::decl(&config),
         Provider::decl(&config),
         Settings::decl(&config),
+        Link::decl(&config),
+        Bytes::decl(&config),
         HubInfo::decl(&config),
         SettingsUse::decl(&config),
+        PeerLink::decl(&config),
+        Links::decl(&config),
         MemberInfo::decl(&config),
+        Paths::decl(&config),
+        DeviceTraffic::decl(&config),
+        History::decl(&config),
         NewInvite::decl(&config),
         OpenInvite::decl(&config),
         qr::Drawing::decl(&config),
@@ -632,4 +642,72 @@ async fn joining_and_leaving_is_announced() {
     test.admin(Method::DELETE, &path, None).await;
     assert!(announced().await);
     assert!(test.hub.members().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn members_report_their_traffic() {
+    let test = TestHub::new();
+    let (phone, laptop) = (test.member("phone").await, test.member("laptop").await);
+    let peer = |sent: u64| {
+        json!({
+            "key": laptop.public(), "link": "direct", "endpoint": "192.0.2.9:1",
+            "direct": {"sent": sent, "received": 2}, "relayed": {"sent": 0, "received": 0},
+            "peak": {"sent": 0, "received": 0},
+        })
+    };
+    let put = |whose: &SecretKey, by: &SecretKey, body: Value| {
+        let path = format!("{}/traffic", path(whose));
+        let auth = authorization(by, &test.hub.key.public()).unwrap();
+        let router = devices(test.hub.clone());
+        async move {
+            let headers = [("authorization", auth.as_str())];
+            send(router, Method::PUT, &path, &headers, Some(body)).await
+        }
+    };
+    // More than fits in other requests
+    let peers = vec![peer(5); 100];
+    let answer = put(&phone, &phone, json!({"run": 1, "peers": peers})).await;
+    assert_eq!(answer.status, 204);
+    let report = |sent| json!({"run": 1, "peers": [peer(sent)]});
+    put(&phone, &laptop, report(6)).await.failed(403);
+    put(&phone, &phone, report(u64::MAX)).await.failed(400);
+    put(&phone, &phone, json!({"run": 1})).await.failed(400);
+
+    let member = format!("member={}", phone.public().to_url());
+    for (query, devices) in [("", 1), (member.as_str(), 1)] {
+        let path = format!("/v1/traffic?hours=24&{query}");
+        let answer = test.admin(Method::GET, &path, None).await;
+        let history: History = answer.json();
+        assert_eq!(history.steps.len(), 24);
+        let sent: Vec<_> = history.steps.iter().map(|s| s.direct.sent).collect();
+        assert_eq!(sent.iter().sum::<u64>(), 5);
+        assert_eq!(history.devices.len(), devices);
+    }
+    for bad in [
+        "",
+        "?hours=0",
+        "?hours=99999",
+        "?hours=1&member=x",
+        "?hours=1&x=1",
+    ] {
+        let path = format!("/v1/traffic{bad}");
+        test.admin(Method::GET, &path, None).await.failed(400);
+    }
+
+    let links = || async {
+        let members = test.admin(Method::GET, "/v1/members", None).await;
+        let members: Vec<MemberInfo> = members.json();
+        members.into_iter().map(|m| m.links).collect::<Vec<_>>()
+    };
+    let known = links().await;
+    let first = known[0].as_ref().unwrap();
+    assert_eq!(
+        (first.reported_at, first.peers[0].link),
+        (1000, Link::Direct)
+    );
+    assert_eq!(known[1], None);
+    test.device(Method::DELETE, &path(&phone), Some(&phone))
+        .await;
+    assert_eq!(links().await, [None]);
+    assert!(test.hub.links().is_empty());
 }

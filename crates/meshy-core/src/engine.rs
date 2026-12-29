@@ -18,6 +18,7 @@ use crate::keys::SecretKey;
 use crate::os::{Applied, Os, OsState};
 use crate::settings::Settings;
 use crate::status::{Link, PeerStatus, Status};
+use crate::traffic::{Meter, Traffic};
 use crate::transport::{Links, Transport};
 use crate::Cause;
 
@@ -47,6 +48,7 @@ enum Event {
     Forget(oneshot::Sender<()>),
     Wake(Trigger),
     Status(oneshot::Sender<Option<Status>>),
+    Traffic(oneshot::Sender<Option<Traffic>>),
     Stop,
 }
 
@@ -117,6 +119,14 @@ impl Handle {
         answer.await.map_err(|_| Stopped)
     }
 
+    /// What was exchanged with the peers. Speeds are the highest since the last call.
+    /// Nothing while no network was requested.
+    pub async fn traffic(&self) -> Result<Option<Traffic>, Stopped> {
+        let (reply, answer) = oneshot::channel();
+        self.send(Event::Traffic(reply))?;
+        answer.await.map_err(|_| Stopped)
+    }
+
     /// Reports a change. Never blocks, so it can be called from any thread. Changes of
     /// the same kind are merged until the engine gets to them.
     pub fn wake(&self, trigger: Trigger) {
@@ -179,6 +189,8 @@ struct Engine<T, O> {
     good: Option<Value>,
     refused: Option<Refused>,
     problems: Vec<String>,
+    /// Outlives the transport, whose counters start over with it
+    meter: Meter,
 }
 
 /// Runs until [`Handle::stop`]
@@ -195,6 +207,7 @@ where
         good: None,
         refused: None,
         problems: vec![],
+        meter: Meter::default(),
     };
     let mut tick = interval_at(Instant::now() + TICK, TICK);
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -217,6 +230,7 @@ where
                 engine.wanted = None;
                 engine.halt().await;
                 engine.problems.clear();
+                engine.meter = Meter::default();
                 let _ = reply.send(());
             }
             Event::Wake(trigger) => {
@@ -226,6 +240,9 @@ where
             }
             Event::Status(reply) => {
                 let _ = reply.send(engine.status().await);
+            }
+            Event::Traffic(reply) => {
+                let _ = reply.send(engine.traffic().await);
             }
             Event::Stop => break,
         }
@@ -307,7 +324,7 @@ where
                 Err(e) => problems.push(format!("can't reconnect: {e}")),
             }
         }
-        if let Err(e) = refresh_links(&mut self.transport, &mut running).await {
+        if let Err(e) = self.refresh_links(&mut running).await {
             problems.push(format!("can't read the connections: {e}"));
         }
         self.running = Some(running);
@@ -372,6 +389,7 @@ where
             self.take_down().await;
             return Err(StartError::Transport(e));
         }
+        self.meter.restarted();
         let node = &wanted.mesh.node;
         info!(node = %node.name, ip = %node.ip, tunnel = %self.os.describe(), "started");
         Ok(Running {
@@ -419,12 +437,25 @@ where
         self.problems = problems;
     }
 
-    async fn status(&mut self) -> Option<Status> {
-        if let Some(running) = &mut self.running {
-            if let Err(e) = refresh_links(&mut self.transport, running).await {
-                debug!(error = %e, "can't read the connections, showing the last known ones");
+    /// For questions, which are answered with the last known connections if this fails
+    async fn look(&mut self) {
+        if let Some(mut running) = self.running.take() {
+            if let Err(e) = self.refresh_links(&mut running).await {
+                debug!(error = %e, "can't read the connections, using the last known ones");
             }
+            self.running = Some(running);
         }
+    }
+
+    async fn traffic(&mut self) -> Option<Traffic> {
+        self.look().await;
+        let peers = &self.wanted.as_ref()?.mesh.peers;
+        let links = self.running.as_ref().map(|r| r.links.peers.as_slice());
+        Some(self.meter.read(peers, links.unwrap_or_default()))
+    }
+
+    async fn status(&mut self) -> Option<Status> {
+        self.look().await;
         let wanted = self.wanted.as_ref()?;
         let mesh = &wanted.mesh;
         let links = self.running.as_ref().map(|r| &r.links);
@@ -449,6 +480,41 @@ where
             problems: self.problems.clone(),
         })
     }
+
+    async fn refresh_links(&mut self, running: &mut Running) -> Result<(), Cause> {
+        let mut links = self.transport.links().await?;
+        // Taken out, as they change all the time
+        let counters = std::mem::take(&mut links.counters);
+        let window = speed_window(&running.features);
+        self.meter
+            .count(&counters, &links.peers, window, Instant::now());
+        if links.relay_connected && !keeps_relayed_alive(&running.features) {
+            let quiet = links.peers.iter_mut().filter(|p| p.link == Link::Offline);
+            quiet.for_each(|p| p.link = Link::Idle);
+        }
+        if links == running.links {
+            trace!("connections unchanged");
+            return Ok(());
+        }
+        if links.relay_connected != running.links.relay_connected {
+            info!(
+                connected = links.relay_connected,
+                "relay connection changed"
+            );
+        }
+        let peers = running.applied.iter().flat_map(|mesh| &mesh.peers);
+        for peer in peers {
+            let of = |links: &Links| links.peers.iter().find(|p| p.key == peer.key).cloned();
+            let (before, now) = (of(&running.links), of(&links));
+            if before != now {
+                let link = now.as_ref().map(|p| p.link).unwrap_or_default();
+                let endpoint = now.and_then(|p| p.endpoint);
+                info!(peer = %peer.name, %link, ?endpoint, "connection changed");
+            }
+        }
+        running.links = links;
+        Ok(())
+    }
 }
 
 /// Whether a peer that is on but quiet still counts as connected. Otherwise WireGuard
@@ -457,37 +523,11 @@ fn keeps_relayed_alive(features: &Value) -> bool {
     !features["wireguard"]["persistent_keepalive"]["proxying"].is_null()
 }
 
-async fn refresh_links<T: Transport>(
-    transport: &mut T,
-    running: &mut Running,
-) -> Result<(), Cause> {
-    let mut links = transport.links().await?;
-    if links.relay_connected && !keeps_relayed_alive(&running.features) {
-        let quiet = links.peers.iter_mut().filter(|p| p.link == Link::Offline);
-        quiet.for_each(|p| p.link = Link::Idle);
-    }
-    if links == running.links {
-        trace!("connections unchanged");
-        return Ok(());
-    }
-    if links.relay_connected != running.links.relay_connected {
-        info!(
-            connected = links.relay_connected,
-            "relay connection changed"
-        );
-    }
-    let peers = running.applied.iter().flat_map(|mesh| &mesh.peers);
-    for peer in peers {
-        let of = |links: &Links| links.peers.iter().find(|p| p.key == peer.key).cloned();
-        let (before, now) = (of(&running.links), of(&links));
-        if before != now {
-            let link = now.as_ref().map(|p| p.link).unwrap_or_default();
-            let endpoint = now.and_then(|p| p.endpoint);
-            info!(peer = %peer.name, %link, ?endpoint, "connection changed");
-        }
-    }
-    running.links = links;
-    Ok(())
+/// Speeds are averaged over this time. The transport reads its counters only so often, and
+/// what came in between seems to come all at once.
+fn speed_window(features: &Value) -> Duration {
+    let period = &features["wireguard"]["polling"]["wireguard_polling_period"];
+    Duration::from_millis(period.as_u64().unwrap_or(0).clamp(1000, 60_000)) * 10
 }
 
 #[cfg(test)]

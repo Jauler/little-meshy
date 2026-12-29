@@ -10,7 +10,8 @@ use crate::files::{self, FileError};
 
 /// Each entry brings the database to the next version. Never change one that was released,
 /// add another instead.
-const SCHEMA: &[&str] = &["
+const SCHEMA: &[&str] = &[
+    "
     -- Always a single row
     CREATE TABLE hub (
         id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -36,7 +37,36 @@ const SCHEMA: &[&str] = &["
         expires_at INTEGER NOT NULL,
         used INTEGER NOT NULL
     ) STRICT;
-"];
+",
+    "
+    -- What members exchanged, by the hour, each as it saw it. Hours without anything are
+    -- missing. Times are in seconds since 1970, speeds are per second.
+    CREATE TABLE traffic (
+        hour INTEGER NOT NULL,
+        member INTEGER NOT NULL REFERENCES members (id) ON DELETE CASCADE,
+        peer INTEGER NOT NULL REFERENCES members (id) ON DELETE CASCADE,
+        direct_sent INTEGER NOT NULL,
+        direct_received INTEGER NOT NULL,
+        relayed_sent INTEGER NOT NULL,
+        relayed_received INTEGER NOT NULL,
+        peak_sent INTEGER NOT NULL,
+        peak_received INTEGER NOT NULL,
+        PRIMARY KEY (hour, member, peer)
+    ) STRICT, WITHOUT ROWID;
+
+    -- The totals each member reported last, to add only what is new
+    CREATE TABLE traffic_reported (
+        member INTEGER NOT NULL REFERENCES members (id) ON DELETE CASCADE,
+        peer INTEGER NOT NULL REFERENCES members (id) ON DELETE CASCADE,
+        run TEXT NOT NULL,
+        direct_sent INTEGER NOT NULL,
+        direct_received INTEGER NOT NULL,
+        relayed_sent INTEGER NOT NULL,
+        relayed_received INTEGER NOT NULL,
+        PRIMARY KEY (member, peer)
+    ) STRICT, WITHOUT ROWID;
+",
+];
 
 /// Creates the database if there is none, and brings an older one up to date
 pub fn open(path: &Path) -> Result<Connection, FileError> {

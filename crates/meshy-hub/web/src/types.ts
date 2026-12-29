@@ -26,6 +26,10 @@ keepalive_stun_secs: number, relay_tcp_keepalive_secs: number, wireguard_poll_ms
  */
 extra: Record<string, unknown>, };
 
+export type Link = "offline" | "idle" | "relay" | "direct";
+
+export type Bytes = { sent: number, received: number, };
+
 export type HubInfo = { version: string, url: string, 
 /**
  * Times are only compared with this one, so that other clocks may be wrong
@@ -33,6 +37,14 @@ export type HubInfo = { version: string, url: string,
 now: number, started_at: number, };
 
 export type SettingsUse = { "state": "unknown" } | { "state": "waiting" } | { "state": "applied" } | { "state": "refused", problem: string, };
+
+export type PeerLink = { key: string, link: Link, 
+/**
+ * Where packets go. Only known for direct links.
+ */
+endpoint: string | null, };
+
+export type Links = { reported_at: number, peers: Array<PeerLink>, };
 
 export type MemberInfo = { name: string, ip: string, key: string, joined_at: number, 
 /**
@@ -42,7 +54,37 @@ last_seen: number | null,
 /**
  * Connected to the relay at this moment
  */
-on_relay: boolean, overrides: Partial<Settings>, applied: SettingsUse, };
+on_relay: boolean, overrides: Partial<Settings>, applied: SettingsUse, 
+/**
+ * `None` if it hasn't said since the hub started
+ */
+links: Links | null, };
+
+export type Paths = { direct: Bytes, relayed: Bytes, };
+
+export type DeviceTraffic = { key: string, 
+/**
+ * The highest speed, per second
+ */
+peak: Bytes, direct: Bytes, relayed: Bytes, };
+
+export type History = { 
+/**
+ * When the first step begins
+ */
+from: number, 
+/**
+ * Length of a step in seconds
+ */
+step: number, 
+/**
+ * The last step isn't over yet
+ */
+steps: Array<Paths>, 
+/**
+ * All members, or the ones that a single member exchanged something with, as it sees it
+ */
+devices: Array<DeviceTraffic>, };
 
 export type NewInvite = { name: string, 
 /**

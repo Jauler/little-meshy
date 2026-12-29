@@ -121,6 +121,22 @@ log = \"debug\"
     def applied(self, node):
         return self.member(node)["applied"]
 
+    def traffic(self, node, peer):
+        """What a node has reported up to now, by path and direction"""
+        # Times are in seconds, so a new report has to be from a later one
+        time.sleep(1.1)
+        now = int(self.run("date +%s").stdout)
+        node.refresh()
+        reported = lambda: (self.member(node)["links"] or {}).get("reported_at", 0) >= now
+        wait_until(reported, 20, f"{node} reports its traffic")
+        keys = [self.member(n)["key"] for n in (node, peer)]
+        whose = keys[0].translate({43: "-", 47: "_", 61: None})
+        answer = self.run("curl -sS --fail-with-body --unix-socket /run/meshy-hub.sock "
+                          f"'http://hub/v1/traffic?hours=2&member={whose}'").stdout
+        found = [d for d in json.loads(answer)["devices"] if d["key"] == keys[1]]
+        return {(path, way): sum(d[path][way] for d in found)
+                for path in ("direct", "relayed") for way in ("sent", "received")}
+
 
 class Node(Container):
     ip = None

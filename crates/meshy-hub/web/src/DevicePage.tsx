@@ -3,6 +3,7 @@ import { type Data, memberPath, message, request } from "./api";
 import { Dot } from "./App";
 import { SettingsForm } from "./SettingsForm";
 import { date, seen } from "./text";
+import { DeviceTraffic } from "./Traffic";
 import type { MemberInfo } from "./types";
 
 type Props = {
@@ -106,19 +107,7 @@ export function DevicePage({ member, data, tab, refresh }: Props) {
         </div>
       )}
       {tab === "monitoring" ? (
-        <>
-          <section aria-labelledby="paths">
-            <h2 id="paths">Paths to other devices</h2>
-            <p className="empty">
-              {name} doesn’t report its paths yet. The hub only knows whether it is connected to
-              the relay.
-            </p>
-          </section>
-          <section aria-labelledby="traffic">
-            <h2 id="traffic">Traffic, last 24 hours</h2>
-            <p className="empty">Devices don’t report traffic yet. It appears here once they do.</p>
-          </section>
-        </>
+        <DeviceTraffic data={data} member={member} />
       ) : (
         <>
           <SettingsForm

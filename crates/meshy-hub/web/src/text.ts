@@ -39,3 +39,32 @@ export function date(seconds: number): string {
   const format: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", year: "numeric" };
   return new Date(seconds * 1000).toLocaleDateString("en-GB", format);
 }
+
+/** 0 B, 340 kB, 1.2 GB */
+export function bytes(count: number): string {
+  const units = ["B", "kB", "MB", "GB", "TB", "PB"];
+  let unit = 0;
+  // Not 1000, or 999.9 would be shown as 1000
+  while (count >= 999.5 && unit < units.length - 1) {
+    count /= 1000;
+    unit += 1;
+  }
+  return `${count < 9.95 && unit > 0 ? count.toFixed(1) : Math.round(count)} ${units[unit]}`;
+}
+
+/** Never 0 % or 100 % when there is some of both */
+export function percent(part: number, whole: number): string {
+  if (part === 0 || part === whole) return part === 0 ? "0%" : "100%";
+  return `${Math.min(99, Math.max(1, Math.round((part / whole) * 100)))}%`;
+}
+
+const DAY: Intl.DateTimeFormatOptions = { weekday: "short", day: "numeric", month: "short" };
+const TIME: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit" };
+
+export function day(seconds: number): string {
+  return new Date(seconds * 1000).toLocaleDateString("en-GB", DAY);
+}
+
+export function time(seconds: number): string {
+  return new Date(seconds * 1000).toLocaleTimeString("en-GB", TIME);
+}

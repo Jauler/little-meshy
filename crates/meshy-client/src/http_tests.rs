@@ -105,7 +105,13 @@ fn invite(url: &str) -> Invite {
 
 #[tokio::test]
 async fn a_member_asks_reports_and_leaves() {
-    let answers = vec![json(200, &current()), empty(204), empty(304), empty(204)];
+    let answers = vec![
+        json(200, &current()),
+        empty(204),
+        empty(204),
+        empty(304),
+        empty(204),
+    ];
     let (server, url) = serve(answers).await;
     let mut hub = HttpHub::new(&membership(&url), &key()).unwrap();
     let expected = Answer::Changed {
@@ -113,6 +119,15 @@ async fn a_member_asks_reports_and_leaves() {
         etag: Some("\"v1\"".into()),
     };
     assert_eq!(hub.network(None).await, Ok(expected));
+    let traffic = Traffic {
+        run: 5,
+        peers: vec![],
+    };
+    hub.traffic(&traffic).await.unwrap();
+    assert!(
+        hub.sender.is_some(),
+        "the next request needs no new connection"
+    );
     let report = Report {
         settings: "s1".into(),
         problem: None,
@@ -125,6 +140,7 @@ async fn a_member_asks_reports_and_leaves() {
         server.lock().unwrap().requests,
         [
             "GET /v1/network Bearer".to_owned(),
+            format!("PUT {own}/traffic Bearer{{\"run\":5,\"peers\":[]}}"),
             format!("PUT {own}/report Bearer{{\"settings\":\"s1\",\"problem\":null}}"),
             "GET /v1/network Bearer \"v1\"".into(),
             format!("DELETE {own} Bearer"),

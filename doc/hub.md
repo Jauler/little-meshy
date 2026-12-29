@@ -3,7 +3,7 @@
 `meshy-hub` keeps the list of members and hands it out, and relays packets between members
 that have no direct path. It runs on a public server, behind nginx.
 
-Status: it works, with `meshyd` and the app. Missing: traffic and paths on the web page.
+Status: it works, with `meshyd` and the app.
 
 ## Trying it
 
@@ -81,6 +81,34 @@ is `member.rs` in core.
   a repeated request must not hit that one.
 - The `ETag` is made from the content. It changes with the relays too, and survives restarts.
 
+## Traffic and paths
+
+After asking for changes, a device tells the hub how it reaches each other device, and what it
+exchanged with it directly and through the relay (`Traffic` in `meshy_core::traffic`). The hub
+adds it up by the hour (`store/traffic.rs`), and the web page shows it.
+
+- **It's a request of its own on the same connection**, so it doesn't wake a phone. If it fails,
+  the device only logs that: a hub from before 2026-12-30 answers `404`, and that must not look
+  like a hub that is down. So update the hub first.
+- **Devices send totals since they started, and a number for that run.** The hub adds the
+  difference to the last ones. So nothing is lost or counted twice when a request or answer gets
+  lost, or when either side restarts. Clocks of devices don't matter either: it counts for the
+  hour in which it arrives. Rejected: sending only what is new.
+- **WireGuard counts per peer, not per path.** The engine reads the counters every 5 s and
+  whenever a path changes, and adds the difference to the path that was in use until then.
+  Everything that isn't direct counts as relayed, also attempts to reach a peer that is off.
+- **The sizes are WireGuard's**, with its overhead of 32 bytes per packet and its keepalives.
+- **Speeds are what was used, not what is possible**: the highest average over 10 s. Shorter
+  would be wrong, as libtelio reads the counters only every `wireguard_poll_ms`. Rejected for
+  now: testing the speed, which costs data and battery.
+- **Both ends report the same traffic**, each as it saw it. For the whole network the page only
+  adds up what was sent.
+- **The history is kept for 90 days.** Quiet hours take no space. 10 devices that never rest
+  would make about 200,000 rows.
+- The current paths are only in memory, like the report about settings.
+- **What isn't sent when a device stops is lost**, so up to `poll_minutes` of traffic, and up to
+  5 s when it needs a new tunnel. If that matters, save the totals on the device.
+
 ## Settings for devices
 
 `meshy_core::settings` has the values, their limits, and turns them into libtelio's features.
@@ -107,15 +135,16 @@ text instead (`build.rs`), so Rust work doesn't need it.
 - It loads nothing from elsewhere, and the `Content-Security-Policy` enforces that. So no
   inline scripts or styles in the HTML.
 - Colours are defined once, with `light-dark()`. Blue and orange are kept for direct and
-  relayed paths.
+  relayed paths. Both were checked together for colour blindness and contrast, on the panels
+  of both colour schemes.
 
 ## Storage
 
 SQLite, in `hub.db` in the state folder. `db.rs` opens it and has the schema, `store.rs` has
 the rules. The hub's key is a file of its own next to it.
 
-- **Why a database:** metrics, and the services that devices offer, are planned and need more
-  than a list. Until 2026-12-29 it was one JSON file, `state.json`. That isn't read any more,
+- **Why a database:** the history of traffic, and the services that devices will offer, need
+  more than a list. Until 2026-12-29 it was one JSON file, `state.json`. That isn't read any more,
   as no hub had members yet.
 - **SQLite is compiled in**, so the server needs no library. Rejected: `sqlx`, because async
   and a pool gain nothing for one process with rare changes.
@@ -131,8 +160,9 @@ the rules. The hub's key is a file of its own next to it.
   removing it removes the rest. This is off during upgrades: replacing a table, as SQLite
   needs for many changes, would otherwise delete those rows (tested).
 - **`synchronous=EXTRA` with the normal journal**, so an answered change survives a power cut
-  (read in SQLite's documentation, not tested). If metrics write often, consider WAL. It adds
-  two files next to `hub.db`, which matters for backups.
+  (read in SQLite's documentation, not tested). Each device with new traffic writes once per
+  `poll_minutes`, which is little. If that changes, consider WAL. It adds two files next to
+  `hub.db`, which matters for backups.
 - **To back up**, stop the hub and copy the folder, or use `sqlite3 hub.db ".backup copy.db"`
   while it runs. Copying the file of a running hub can catch it in the middle of a change.
 - **Back up the key together with the members.** Devices only trust the key from their
@@ -217,7 +247,8 @@ About nginx:
 ## Tested
 
 The E2E tests use it for everything: joining, leaving, removal, settings, a hub that is down,
-relaying. By hand, with nginx and `meshyd` in containers:
+relaying, and that 1 MB sent directly or through the relay is reported as that. By hand, with
+nginx and `meshyd` in containers:
 
 - Two nodes that can't reach each other directly: no pings lost, about 1 ms added, and 144
   to 203 Mbit/s with debug builds. `derper` reached 89 in the same setup, but other tests

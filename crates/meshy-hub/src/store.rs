@@ -1,5 +1,7 @@
 //! Members, invites and settings, kept in the [database](crate::db).
 
+mod traffic;
+
 use std::collections::HashMap;
 use std::error::Error;
 use std::net::Ipv4Addr;
@@ -19,6 +21,10 @@ use tracing::debug;
 
 use crate::db;
 use crate::files::FileError;
+
+#[cfg(test)]
+pub use traffic::{DeviceTraffic, Paths};
+pub use traffic::{History, KEEP_HOURS};
 
 /// Seconds since 1970
 pub type Time = u64;
@@ -68,6 +74,8 @@ pub enum Refused {
     NotFound,
     #[error("these settings don't work: {0}")]
     BadSettings(String),
+    #[error("nobody transfers that much")]
+    BadTraffic,
     #[error("the database doesn't work: {0}")]
     Storage(#[from] rusqlite::Error),
 }
@@ -386,18 +394,18 @@ fn after(ip: Ipv4Addr) -> Ipv4Addr {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::files::tests::Folder;
 
     const DAY: Time = 24 * 3600;
     const FIRST_IP: Ipv4Addr = Ipv4Addr::new(100, 64, 1, 1);
 
-    fn store(folder: &Folder) -> Store {
+    pub fn store(folder: &Folder) -> Store {
         Store::open(&folder.0.join("hub.db")).unwrap()
     }
 
-    fn invite(store: &mut Store, name: &str, now: Time) -> InviteSecret {
+    pub fn invite(store: &mut Store, name: &str, now: Time) -> InviteSecret {
         let secret = InviteSecret::generate().unwrap();
         store.invite(name, &secret, now, now + DAY).unwrap();
         secret

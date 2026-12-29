@@ -28,8 +28,12 @@ export async function request<T>(method: string, path: string, body?: unknown): 
 }
 
 /** Keys are standard base64, which doesn't fit in addresses */
+export function urlKey(key: string): string {
+  return key.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
 export function memberPath(key: string): string {
-  return `members/${key.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")}`;
+  return `members/${urlKey(key)}`;
 }
 
 export function message(error: unknown): string {

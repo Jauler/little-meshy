@@ -7,6 +7,7 @@ use tokio::time::sleep;
 use super::*;
 use crate::config::tests::{network, secret};
 use crate::settings::Direct;
+use crate::traffic::Bytes;
 use crate::transport::Peer;
 
 /// The world around the engine: records what it does, and fails where a test asks it to
@@ -49,10 +50,20 @@ impl Fake {
         self.with(|w| w.failing = calls.to_vec());
     }
 
-    fn link(&self, n: u8, link: Link) {
+    /// The transport counts this much more for a peer
+    pub fn carry(&self, n: u8, sent: u64, received: u64) {
+        self.with(|w| {
+            let counter = w.links.counters.entry(secret(n).public()).or_default();
+            *counter = counter.plus(Bytes { sent, received });
+        });
+    }
+
+    pub fn link(&self, n: u8, link: Link) {
         let endpoint = (link == Link::Direct).then(|| "192.0.2.9:1".parse().unwrap());
         let key = secret(n).public();
         self.with(|w| {
+            w.links.counters.entry(key).or_default();
+            w.links.peers.retain(|p| p.key != key);
             w.links.peers.push(Peer {
                 key,
                 link,
@@ -553,4 +564,54 @@ async fn quiet_peers_are_not_called_offline() {
         .await
         .unwrap();
     assert_eq!(links().await, [Link::Offline, Link::Direct]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn traffic_is_counted_for_the_path_in_use() {
+    let (handle, fake, _task) = started(&[1, 2]).await;
+    let traffic = || async { handle.traffic().await.unwrap().unwrap() };
+    let bytes = |sent, received| Bytes { sent, received };
+    fake.link(2, Link::Relay);
+    fake.carry(2, 10, 20);
+    ticks(1).await;
+    fake.carry(2, 1, 2);
+    fake.link(2, Link::Direct);
+    handle.wake(Trigger::LinksChanged);
+    settle().await;
+    fake.carry(2, 5_000, 0);
+    let first = traffic().await;
+    assert_eq!(first.peers.len(), 1);
+    assert_eq!(first.peers[0].link, Link::Direct);
+    assert_eq!(first.peers[0].relayed, bytes(11, 22));
+    assert_eq!(first.peers[0].direct, bytes(5_000, 0));
+    ticks(3).await;
+    assert!(traffic().await.peers[0].peak.sent > 300);
+
+    // The counters start over with the transport, the totals don't
+    fake.with(|w| w.links.counters.clear());
+    fake.carry(2, 6_000, 0);
+    let features = json!({"mark": " b"});
+    request_with(&handle, 1, &[1, 2], features).await.unwrap();
+    let second = traffic().await;
+    assert_eq!(second.run, first.run);
+    assert_eq!(second.peers[0].relayed, bytes(6_011, 22));
+
+    fake.fail(&["links"]);
+    assert_eq!(traffic().await.peers[0].relayed, bytes(6_011, 22));
+    handle.forget().await.unwrap();
+    assert_eq!(handle.traffic().await.unwrap(), None);
+}
+
+#[test]
+fn speed_is_measured_over_many_readings() {
+    let features = |wireguard_poll_ms| {
+        let settings = Settings {
+            wireguard_poll_ms,
+            ..Default::default()
+        };
+        settings.features()
+    };
+    assert_eq!(speed_window(&features(100)), Duration::from_secs(10));
+    assert_eq!(speed_window(&features(5000)), Duration::from_secs(50));
+    assert_eq!(speed_window(&Value::Null), Duration::from_secs(10));
 }

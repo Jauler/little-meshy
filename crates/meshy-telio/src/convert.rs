@@ -1,6 +1,6 @@
 //! Translates between our types and libtelio's.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -12,7 +12,8 @@ use telio_core::telio_model::mesh;
 
 use meshy_core::config::{Mesh, Node, Relay, STUN_PORT};
 use meshy_core::status::Link;
-use meshy_core::transport;
+use meshy_core::traffic::Bytes;
+use meshy_core::{keys, transport};
 
 /// libtelio ignores names it doesn't know, so a wrong one has no effect
 pub fn features(features: &Value) -> Result<Features, serde_json::Error> {
@@ -97,6 +98,13 @@ pub fn peer(node: &mesh::Node) -> transport::Peer {
         // For the relay it's a local address inside libtelio
         endpoint: node.endpoint.filter(|_| link == Link::Direct),
     }
+}
+
+/// libtelio has received bytes first
+pub fn counters(traffic: HashMap<PublicKey, (u64, u64)>) -> HashMap<keys::PublicKey, Bytes> {
+    let traffic = traffic.into_iter();
+    let counters = traffic.map(|(key, (received, sent))| (key.0.into(), Bytes { sent, received }));
+    counters.collect()
 }
 
 /// libtelio reports relays only through events, so their state has to be remembered
@@ -236,6 +244,16 @@ mod tests {
             assert_eq!((peer.key, peer.link), ([7; 32].into(), link));
             assert_eq!(peer.endpoint.is_some(), link == Link::Direct);
         }
+    }
+
+    #[test]
+    fn counters_keep_their_direction() {
+        let counters = counters([(PublicKey([7; 32]), (1, 2))].into());
+        let expected = Bytes {
+            received: 1,
+            sent: 2,
+        };
+        assert_eq!(counters, [([7; 32].into(), expected)].into());
     }
 
     #[test]

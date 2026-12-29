@@ -119,11 +119,13 @@ impl Transport for Telio {
 
     async fn links(&mut self) -> Result<Links, Cause> {
         self.call(|w| {
-            let nodes = w.device()?.external_nodes()?;
+            let device = w.device()?;
+            let nodes = device.external_nodes()?;
             trace!(?nodes, "libtelio's peers");
             Ok(Links {
                 relay_connected: w.relays.lock().is_ok_and(|r| r.any()),
                 peers: nodes.iter().map(convert::peer).collect(),
+                counters: convert::counters(device.peer_traffic()?),
             })
         })
         .await?

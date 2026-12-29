@@ -26,6 +26,24 @@ def test_all_nodes_reach_each_other_directly(mesh):
         assert status["tunnel"] == wanted
 
 
+def assert_traffic_is_reported(hub, pair, path):
+    """Sends 1 MB each way, and expects both ends to tell the hub"""
+    before = [hub.traffic(a, b) for a, b in permutations(pair)]
+    pair[0].run(f"ping -q -s 1000 -c 1000 -i 0.002 {pair[1].ip}")
+    after = [hub.traffic(a, b) for a, b in permutations(pair)]
+    for old, new in zip(before, after):
+        added = {k: new[k] - old[k] for k in new}
+        for (used, way), size in added.items():
+            # WireGuard adds about 7 %, keepalives a little
+            low, high = (1_000_000, 1_200_000) if used == path else (0, 50_000)
+            assert low <= size <= high, f"{used} {way}: {added}"
+
+
+def test_nodes_report_their_traffic(mesh, hub):
+    # A neptun and a kernel node
+    assert_traffic_is_reported(hub, (mesh[1], mesh[2]), "direct")
+
+
 def test_a_deleted_route_returns_within_a_second(mesh):
     for node in (mesh[0], mesh[2]):
         node.run("ip route del 100.64.0.0/10 table 1000")
@@ -153,7 +171,7 @@ def test_stopping_leaves_nothing_behind(mesh):
         node.start()
 
 
-def test_the_relay_is_used_while_udp_is_blocked(mesh):
+def test_the_relay_is_used_while_udp_is_blocked(mesh, hub):
     pair = mesh[0], mesh[3]
     for node in pair:
         node.stop()
@@ -162,6 +180,7 @@ def test_the_relay_is_used_while_udp_is_blocked(mesh):
         node.start()
     wait_until(lambda: all_linked(pair, "relay"), 30, "the relay is used")
     assert_all_ping(pair)
+    assert_traffic_is_reported(hub, pair, "relayed")
     for node in pair:
         node.run(BLOCK.format("D"))
     wait_until(lambda: all_linked(pair, "direct"), 60, "a direct path is found")

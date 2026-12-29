@@ -1,5 +1,6 @@
 //! The boundary to the network transport, which is libtelio outside of tests.
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::net::SocketAddr;
 
@@ -8,6 +9,7 @@ use serde_json::Value;
 use crate::config::Mesh;
 use crate::keys::{PublicKey, SecretKey};
 use crate::status::Link;
+use crate::traffic::Bytes;
 use crate::Cause;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +25,8 @@ pub struct Links {
     pub relay_connected: bool,
     /// Peers that aren't listed are offline. The engine decides which are only idle.
     pub peers: Vec<Peer>,
+    /// They start over when the transport does, or when a peer comes back
+    pub counters: HashMap<PublicKey, Bytes>,
 }
 
 pub trait Transport: Send + 'static {

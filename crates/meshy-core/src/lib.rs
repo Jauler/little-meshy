@@ -13,6 +13,7 @@ pub mod member;
 pub mod os;
 pub mod settings;
 pub mod status;
+pub mod traffic;
 pub mod transport;
 
 /// Any error from the layers around core. Core only reports them, so it doesn't need

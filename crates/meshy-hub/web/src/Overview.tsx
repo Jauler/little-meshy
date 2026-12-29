@@ -1,6 +1,7 @@
 import type { Data } from "./api";
 import { Dot } from "./App";
 import { seen, settingsState, span } from "./text";
+import { NetworkTraffic } from "./Traffic";
 import type { MemberInfo } from "./types";
 
 type Note = { text: string; to: string };
@@ -169,10 +170,7 @@ export function Overview({ data }: { data: Data }) {
           </table>
         </div>
       </section>
-      <section aria-labelledby="traffic">
-        <h2 id="traffic">Traffic, last 24 hours</h2>
-        <p className="empty">Devices don’t report traffic yet. It appears here once they do.</p>
-      </section>
+      <NetworkTraffic data={data} />
     </>
   );
 }

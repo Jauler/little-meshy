@@ -42,6 +42,7 @@ On the `meshy` branch. All could go upstream.
 | Look for endpoints as soon as WireGuard has a port | Direct connections took 25 s longer |
 | Make client TCP keepalive to DERP configurable | Battery, see [battery.md](battery.md). Off unless set |
 | Connect directly only to peers with enough traffic | Battery, same. Off unless set |
+| Tell the bytes exchanged with each peer | For the hub's web page, see [hub.md](hub.md#traffic-and-paths). Only adds `Device::peer_traffic` |
 | Send all STUN requests through WireGuard | See [stun.md](stun.md). Off unless `stun_ping_port` is set |
 
 Its unit tests for changed crates: `./dev run` with `cargo test -p telio-core -p telio-task
