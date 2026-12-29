@@ -36,9 +36,13 @@ panic = "warn"
 opt-level = "z"
 lto = true
 codegen-units = 1
+# A panic in one of libtelio's threads would leave the daemon running but useless.
+# Ending the process lets systemd start it again, and leftovers are cleaned up then.
+panic = "abort"
 
 [profile.dev]
 debug = "line-tables-only"
+panic = "abort"
 
 # Patches only apply from the workspace root, so libtelio's has to be repeated here
 [patch.crates-io]

@@ -60,11 +60,26 @@ fn server(relay: &Relay, weight: u32) -> Server {
         hostname: relay.host.clone(),
         ipv4: relay.ip,
         relay_port: relay.port,
-        public_key: PublicKey(*relay.key.as_bytes()),
+        public_key: relay_id(relay),
         weight,
         use_plain_text: !relay.tls,
         ..Default::default()
     }
+}
+
+/// libtelio wants a public key for each relay, but only tells them apart by it. It accepts
+/// whatever key the relay presents.
+fn relay_id(relay: &Relay) -> PublicKey {
+    let mut id = [0; 32];
+    let address = relay
+        .ip
+        .octets()
+        .into_iter()
+        .chain(relay.port.to_be_bytes());
+    for (byte, value) in id.iter_mut().zip(address) {
+        *byte = value;
+    }
+    PublicKey(id)
 }
 
 pub fn peer(node: &mesh::Node) -> transport::Peer {
@@ -118,7 +133,6 @@ mod tests {
             ip: [192, 0, 2, n].into(),
             port: 8765,
             tls,
-            key: [n; 32].into(),
         }
     }
 
@@ -139,6 +153,7 @@ mod tests {
         assert_eq!(servers[0].get_address(), "https://relay8:8765");
         assert_eq!(servers[1].get_address(), "http://relay9:8765");
         assert!(servers[0].weight < servers[1].weight);
+        assert_ne!(servers[0].public_key, servers[1].public_key);
     }
 
     #[test]

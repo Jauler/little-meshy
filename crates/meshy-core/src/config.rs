@@ -24,13 +24,14 @@ pub struct Node {
     pub key: PublicKey,
 }
 
+/// The relay's public key isn't in here, because libtelio accepts any. Relays can't read
+/// mesh traffic, and with TLS the certificate proves who they are.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Relay {
     pub host: String,
     pub ip: Ipv4Addr,
     pub port: u16,
     pub tls: bool,
-    pub key: PublicKey,
 }
 
 /// A valid network file
@@ -96,7 +97,6 @@ struct RawRelay {
     port: Spanned<u16>,
     #[serde(default = "yes")]
     tls: bool,
-    key: Spanned<String>,
 }
 
 fn yes() -> bool {
@@ -177,14 +177,12 @@ impl Checker<'_> {
         if *raw.port.get_ref() == 0 {
             self.problem(raw.port.span(), "0 is not a usable port");
         }
-        let ip = self.parse(&raw.ip, "an IPv4 address");
-        let key = self.parse(&raw.key, "a public key");
+        let ip = self.parse(&raw.ip, "an IPv4 address")?;
         Some(Relay {
             host: raw.host.get_ref().clone(),
-            ip: ip?,
+            ip,
             port: *raw.port.get_ref(),
             tls: raw.tls,
-            key: key?,
         })
     }
 }
@@ -213,11 +211,7 @@ impl Network {
         };
         check.unique("the name", nodes_of(|n| &n.name));
         check.unique("the address", nodes_of(|n| &n.ip));
-        let relay_keys = raw
-            .relay
-            .iter()
-            .map(|r| (r.key.get_ref().trim().to_owned(), r.key.span()));
-        check.unique("the key", nodes_of(|n| &n.key).chain(relay_keys));
+        check.unique("the key", nodes_of(|n| &n.key));
         if raw.node.is_empty() {
             check.problem(0..0, "there are no nodes, add a [[node]]");
         }
@@ -262,12 +256,8 @@ pub(crate) mod tests {
         STANDARD.encode([n; 32]).parse().unwrap()
     }
 
-    pub(crate) fn relay_block() -> String {
-        format!(
-            "[[relay]]\nhost = \"relay.lan\"\nip = \"192.0.2.1\"\nport = 443\nkey = \"{}\"\n",
-            secret(200).public()
-        )
-    }
+    pub(crate) const RELAY: &str =
+        "[[relay]]\nhost = \"relay.lan\"\nip = \"192.0.2.1\"\nport = 443\n";
 
     /// Nodes n1, n2... with the addresses 100.64.1.1, 100.64.1.2...
     pub(crate) fn network(nodes: &[u8]) -> Network {
@@ -278,7 +268,7 @@ pub(crate) mod tests {
                 &secret(*n).public(),
             )
         });
-        Network::parse(&(nodes.collect::<String>() + &relay_block())).unwrap()
+        Network::parse(&(nodes.collect::<String>() + RELAY)).unwrap()
     }
 
     fn problems(text: &str) -> Vec<String> {
@@ -287,7 +277,7 @@ pub(crate) mod tests {
     }
 
     fn with_relay(nodes: &str) -> String {
-        format!("{nodes}{}", relay_block())
+        format!("{nodes}{RELAY}")
     }
 
     #[test]
@@ -376,7 +366,7 @@ pub(crate) mod tests {
         let key = secret(1).public();
         let text = node_block("a", "100.64.1.1", &key)
             + &node_block("a", "100.64.1.1", &secret(2).public())
-            + &node_block("c", "100.64.0.5", &secret(200).public());
+            + &node_block("c", "100.64.0.5", &secret(2).public());
         let found = problems(&with_relay(&text));
         assert_eq!(found[0], "line 6: the name a is already used on line 2");
         assert_eq!(
@@ -387,21 +377,20 @@ pub(crate) mod tests {
             found[2],
             "line 11: 100.64.0.5 is in 100.64.0.0/24, which is reserved"
         );
-        assert!(found[3].contains("already used on line 12"), "{found:?}");
+        assert!(found[3].contains("already used on line 8"), "{found:?}");
         assert_eq!(found.len(), 4);
     }
 
     #[test]
     fn relays_are_checked_too() {
         let text = node_block("a", "100.64.1.1", &secret(1).public())
-            + "[[relay]]\nhost = \"\"\nip = \"x\"\nport = 0\nkey = \"y\"\n";
+            + "[[relay]]\nhost = \"\"\nip = \"x\"\nport = 0\n";
         assert_eq!(
             problems(&text),
             [
                 "line 6: the relay needs a host name or address",
                 "line 7: \"x\" is not an IPv4 address",
                 "line 8: 0 is not a usable port",
-                "line 9: \"y\" is not a public key",
             ]
         );
     }
