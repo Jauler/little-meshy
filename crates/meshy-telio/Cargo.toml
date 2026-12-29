@@ -1,0 +1,16 @@
+[package]
+name = "meshy-telio"
+description = "Connects meshy-core to libtelio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+meshy-core.workspace = true
+telio-core.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+tracing.workspace = true
+
+[lints]
+workspace = true

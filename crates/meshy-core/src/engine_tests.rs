@@ -384,10 +384,10 @@ async fn status_shows_the_current_connections() {
         ]
     );
 
-    fake.link(4, Link::Connecting);
+    fake.link(4, Link::Relay);
     handle.wake(Trigger::LinksChanged);
     let status = handle.status().await.unwrap().unwrap();
-    assert_eq!(status.peers[2].link, Link::Connecting);
+    assert_eq!(status.peers[2].link, Link::Relay);
 
     fake.with(|w| w.links = Links::default());
     handle.wake(Trigger::LinksChanged);

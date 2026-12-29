@@ -1,0 +1,184 @@
+//! Translates between our types and libtelio's.
+
+use std::collections::HashSet;
+
+use telio_core::crypto::PublicKey;
+use telio_core::telio_model::config::{Config, Peer, PeerBase, RelayState, Server};
+use telio_core::telio_model::features::{EndpointProvider, FeatureDirect, Features, PathType};
+use telio_core::telio_model::mesh;
+
+use meshy_core::config::{Mesh, Node, Relay};
+use meshy_core::status::Link;
+use meshy_core::transport;
+
+pub fn features() -> Features {
+    Features {
+        // No STUN: it needs a server that answers through WireGuard, which derper doesn't
+        direct: Some(FeatureDirect {
+            providers: Some([EndpointProvider::Local, EndpointProvider::Upnp].into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+pub fn config(mesh: &Mesh) -> Config {
+    let servers = mesh.relays.iter().zip(1..).map(|(r, n)| server(r, n));
+    Config {
+        this: base(&mesh.node),
+        peers: Some(mesh.peers.iter().map(peer_config).collect()),
+        derp_servers: Some(servers.collect()),
+        dns: None,
+    }
+}
+
+fn base(node: &Node) -> PeerBase {
+    PeerBase {
+        identifier: node.key.to_string(),
+        public_key: PublicKey(*node.key.as_bytes()),
+        hostname: node.name.clone().into(),
+        ip_addresses: Some(vec![node.ip.into()]),
+        nickname: None,
+    }
+}
+
+fn peer_config(node: &Node) -> Peer {
+    Peer {
+        base: base(node),
+        is_local: true,
+        // Only takes effect with libtelio's firewall, which isn't built in
+        allow_incoming_connections: true,
+        ..Default::default()
+    }
+}
+
+/// libtelio tries relays in the order of their weight, which is the order in the file
+fn server(relay: &Relay, weight: u32) -> Server {
+    Server {
+        region_code: "meshy".into(),
+        name: relay.host.clone(),
+        hostname: relay.host.clone(),
+        ipv4: relay.ip,
+        relay_port: relay.port,
+        public_key: PublicKey(*relay.key.as_bytes()),
+        weight,
+        use_plain_text: !relay.tls,
+        ..Default::default()
+    }
+}
+
+pub fn peer(node: &mesh::Node) -> transport::Peer {
+    let link = match (node.state, node.path) {
+        (mesh::NodeState::Connected, PathType::Direct) => Link::Direct,
+        (mesh::NodeState::Connected, PathType::Relay) => Link::Relay,
+        // libtelio never gives up, so a node that is off is "connecting" forever
+        (mesh::NodeState::Connecting | mesh::NodeState::Disconnected, _) => Link::Offline,
+    };
+    transport::Peer {
+        key: node.public_key.0.into(),
+        link,
+        // For the relay it's a local address inside libtelio
+        endpoint: node.endpoint.filter(|_| link == Link::Direct),
+    }
+}
+
+/// libtelio reports relays only through events, so their state has to be remembered
+#[derive(Default)]
+pub struct ConnectedRelays(HashSet<PublicKey>);
+
+impl ConnectedRelays {
+    pub fn update(&mut self, relay: &Server) {
+        if relay.conn_state == RelayState::Connected {
+            self.0.insert(relay.public_key);
+        } else {
+            self.0.remove(&relay.public_key);
+        }
+    }
+
+    pub fn any(&self) -> bool {
+        !self.0.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(n: u8) -> Node {
+        Node {
+            name: format!("n{n}"),
+            ip: [100, 64, 1, n].into(),
+            key: [n; 32].into(),
+        }
+    }
+
+    fn relay(n: u8, tls: bool) -> Relay {
+        Relay {
+            host: format!("relay{n}"),
+            ip: [192, 0, 2, n].into(),
+            port: 8765,
+            tls,
+            key: [n; 32].into(),
+        }
+    }
+
+    #[test]
+    fn the_whole_mesh_is_handed_over() {
+        let config = config(&Mesh {
+            node: node(1),
+            peers: vec![node(2), node(3)],
+            relays: vec![relay(8, true), relay(9, false)],
+        });
+        assert_eq!(config.this.public_key.0, [1; 32]);
+        let peers = config.peers.unwrap();
+        assert_eq!(peers.len(), 2);
+        assert_eq!(peers[1].public_key.0, [3; 32]);
+        assert_eq!(peers[1].ip_addresses, Some(vec![node(3).ip.into()]));
+
+        let servers = config.derp_servers.unwrap();
+        assert_eq!(servers[0].get_address(), "https://relay8:8765");
+        assert_eq!(servers[1].get_address(), "http://relay9:8765");
+        assert!(servers[0].weight < servers[1].weight);
+    }
+
+    #[test]
+    fn links_follow_state_and_path() {
+        use mesh::NodeState::*;
+        let endpoint = "192.0.2.1:1".parse().ok();
+        for (state, path, link) in [
+            (Connected, PathType::Direct, Link::Direct),
+            (Connected, PathType::Relay, Link::Relay),
+            (Connecting, PathType::Relay, Link::Offline),
+            (Disconnected, PathType::Direct, Link::Offline),
+        ] {
+            let node = mesh::Node {
+                public_key: PublicKey([7; 32]),
+                state,
+                path,
+                endpoint,
+                ..Default::default()
+            };
+            let peer = peer(&node);
+            assert_eq!((peer.key, peer.link), ([7; 32].into(), link));
+            assert_eq!(peer.endpoint.is_some(), link == Link::Direct);
+        }
+    }
+
+    #[test]
+    fn one_connected_relay_is_enough() {
+        let mut relays = ConnectedRelays::default();
+        let mut report = |n, conn_state| {
+            let server = server(&relay(n, true), 1);
+            relays.update(&Server {
+                conn_state,
+                ..server
+            });
+            relays.any()
+        };
+        assert!(!report(1, RelayState::Connecting));
+        assert!(report(1, RelayState::Connected));
+        assert!(report(2, RelayState::Connected));
+        assert!(report(1, RelayState::Disconnected));
+        assert!(!report(2, RelayState::Disconnected));
+    }
+}

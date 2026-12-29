@@ -10,9 +10,9 @@ use crate::keys::PublicKey;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Link {
+    /// No connection at the moment. The transport keeps trying.
     #[default]
     Offline,
-    Connecting,
     Relay,
     Direct,
 }
@@ -21,7 +21,6 @@ impl fmt::Display for Link {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.pad(match self {
             Self::Offline => "offline",
-            Self::Connecting => "connecting",
             Self::Relay => "relay",
             Self::Direct => "direct",
         })
@@ -57,7 +56,7 @@ mod tests {
 
     #[test]
     fn links_have_the_same_names_for_people_and_programs() {
-        for link in [Link::Offline, Link::Connecting, Link::Relay, Link::Direct] {
+        for link in [Link::Offline, Link::Relay, Link::Direct] {
             assert_eq!(serde_json::to_string(&link).unwrap(), format!("\"{link}\""));
         }
         assert_eq!(format!("{:8}|", Link::Relay), "relay   |");

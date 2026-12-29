@@ -1969,6 +1969,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "meshy-telio"
+version = "0.1.0"
+dependencies = [
+ "meshy-core",
+ "telio-core",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "mime"
 version = "0.3.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
