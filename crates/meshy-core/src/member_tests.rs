@@ -142,7 +142,7 @@ fn current(nodes: &[u8], extra: serde_json::Value) -> Current {
     };
     let mesh = network(nodes).mesh_for(&secret(nodes[0]).public()).unwrap();
     Current {
-        settings_id: settings.id(&mesh.peers),
+        settings_id: settings.id(&mesh),
         mesh,
         settings,
         services: vec![],
@@ -163,6 +163,7 @@ fn report(current: &Current, problem: Option<&str>) -> Call {
         settings: current.settings_id.clone(),
         problem: problem.map(Into::into),
         services: vec![],
+        networks: Fake::NETWORKS.clone(),
     })
 }
 

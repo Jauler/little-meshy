@@ -4,6 +4,7 @@ mod clipboard;
 mod wayland;
 
 use std::io::IsTerminal;
+use std::net::Ipv4Addr;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
@@ -198,6 +199,7 @@ fn table(status: &Status) -> String {
         };
         text += &format!("{:width$}  {:15}  {link}{endpoint}\n", peer.name, peer.ip);
     }
+    text += &networks(status);
     for service in &status.services {
         let state = match service.state {
             ServiceState::Starting => "starting",
@@ -223,6 +225,41 @@ fn table(status: &Status) -> String {
     text
 }
 
+/// What is reached through others, and what others reach through this node
+fn networks(status: &Status) -> String {
+    let mut text = String::new();
+    for peer in &status.peers {
+        for network in &peer.networks {
+            text += &format!("network {network}: through {}", peer.name);
+            let hidden = status.networks.hidden.iter();
+            let by: Vec<_> = hidden
+                .filter(|h| h.network == *network)
+                .map(|h| h.by.to_string())
+                .collect();
+            if !by.is_empty() {
+                text += &format!(", but this machine has its own route to {}", by.join(", "));
+            }
+            text += "\n";
+        }
+    }
+    let gateway = status.networks.gateway.as_ref();
+    for access in &status.gateway_to {
+        let name = |ip: &Ipv4Addr| status.peers.iter().find(|p| p.ip == *ip).map(|p| &*p.name);
+        let names: Vec<_> = access.from.iter().filter_map(name).collect();
+        let who = if names.is_empty() {
+            "nobody".into()
+        } else {
+            names.join(", ")
+        };
+        text += &format!("network {}: open for {who}", access.network);
+        if gateway.is_some_and(|g| g.unknown.contains(&access.network)) {
+            text += ", but the only way there is the one to the internet";
+        }
+        text += "\n";
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -244,6 +281,7 @@ mod tests {
             key: [n; 32].into(),
             link,
             endpoint: endpoint.map(|e| e.parse().unwrap()),
+            networks: vec![],
         };
         let mut status = Status {
             name: "laptop".into(),
@@ -259,6 +297,8 @@ mod tests {
             settings_problem: None,
             services: vec![],
             providers: vec![],
+            gateway_to: vec![],
+            networks: Default::default(),
             problems: vec![],
         };
         assert_eq!(
@@ -276,6 +316,38 @@ nas                 100.64.1.4       offline
         let text = table(&status);
         assert!(text.contains("no relay, not running"));
         assert!(text.ends_with("problem: no luck\n"));
+    }
+
+    #[test]
+    fn the_table_shows_networks_in_both_directions() {
+        let peer = |name: &str, n: u8, networks: &[&str]| {
+            json!({"name": name, "ip": format!("100.64.1.{n}"), "key": PublicKey::from([n; 32]),
+                   "link": "relay", "endpoint": null, "networks": networks})
+        };
+        let nas = peer("nas", 2, &["192.168.1.0/24", "10.0.0.0/8"]);
+        let phone = peer("phone", 3, &[]);
+        let access = |network, from: &[&str]| json!({"network": network, "from": from});
+        let status = json!({
+            "name": "laptop", "ip": "100.64.1.1", "key": PublicKey::from([1; 32]),
+            "tunnel": null, "relay_connected": true, "problems": [], "peers": [nas, phone],
+            "gateway_to": [access("172.16.0.0/16", &["100.64.1.2", "100.64.1.3"]),
+                           access("172.17.0.0/16", &[])],
+            "networks": {
+                "hidden": [{"network": "10.0.0.0/8", "by": "10.1.0.0/16"}],
+                "gateway": {"unknown": ["172.17.0.0/16"], "problem": null},
+            },
+        });
+        let text = table(&serde_json::from_value(status).unwrap());
+        let networks: Vec<_> = text.lines().skip(3).collect();
+        assert_eq!(
+            networks,
+            [
+                "network 192.168.1.0/24: through nas",
+                "network 10.0.0.0/8: through nas, but this machine has its own route to 10.1.0.0/16",
+                "network 172.16.0.0/16: open for nas, phone",
+                "network 172.17.0.0/16: open for nobody, but the only way there is the one to the internet",
+            ]
+        );
     }
 
     #[test]

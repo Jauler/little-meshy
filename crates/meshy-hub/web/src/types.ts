@@ -170,13 +170,17 @@ on_relay: boolean, overrides: Partial<Settings>,
  */
 direct: Record<string, Direct>, 
 /**
- * Counts for `overrides` and `direct`
+ * Counts for `overrides`, `direct` and routes
  */
 applied: SettingsUse, 
 /**
  * `None` if it hasn't said since the hub started
  */
-links: Links | null, services: Array<MemberService>, };
+links: Links | null, services: Array<MemberService>, 
+/**
+ * Whether others can reach networks through it
+ */
+can_route: boolean, };
 
 export type Paths = { direct: Bytes, relayed: Bytes, };
 
@@ -211,6 +215,35 @@ steps: Array<Paths>,
 devices: Array<DeviceTraffic>, };
 
 export type SetDirect = { direct: Direct, };
+
+export type RouteInfo = { id: number, network: string, gateway: string, 
+/**
+ * `None` for all, also those that join later
+ */
+devices: string[] | null, 
+/**
+ * The gateway has no route to it, except the one to the internet
+ */
+unknown: boolean, 
+/**
+ * Why the gateway lets nobody through
+ */
+problem: string | null, 
+/**
+ * Devices that don't use it, as they have routes of their own, by their keys. Those
+ * routes may be for only a part of the network.
+ */
+hidden: Record<string, string[]>, };
+
+export type RouteChoice = { 
+/**
+ * Or a single address
+ */
+network: string, gateway: string, 
+/**
+ * `None` for all. Not optional, as forgetting it would let everyone in.
+ */
+devices: string[] | null, };
 
 export type NewInvite = { name: string, 
 /**

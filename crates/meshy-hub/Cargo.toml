@@ -15,6 +15,7 @@ futures = "0.3"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
+ipnet = { version = "2.12", features = ["serde"] }
 meshy-core.workspace = true
 qrcodegen = "1.8"
 rtnetlink = "0.23"

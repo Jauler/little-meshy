@@ -15,7 +15,7 @@ use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 use tracing::{debug, info};
 
-use crate::http::{self, HttpHub};
+use crate::http::{self, HttpHub, Outside};
 use crate::reports::Reports;
 use crate::state::State;
 
@@ -34,8 +34,12 @@ pub async fn join(state: &State, invite: &str) -> Result<Node, Cause> {
 
 /// Tells the hub and forgets the network. With `force` also if the hub can't be told.
 pub async fn leave(state: &State, force: bool) -> Result<(), Cause> {
+    leave_from(state, force, None).await
+}
+
+async fn leave_from(state: &State, force: bool, outside: Option<Outside>) -> Result<(), Cause> {
     let membership = state.membership()?.ok_or(NOT_JOINED)?;
-    let mut hub = HttpHub::new(&membership, &state.key()?)?;
+    let mut hub = HttpHub::new(&membership, &state.key()?)?.outside(outside);
     match hub.leave().await {
         Ok(()) | Err(HubError::NotMember) => debug!("the hub doesn't list this device any more"),
         Err(e) if force => info!("leaving without telling the hub: {e}"),
@@ -54,6 +58,7 @@ pub struct Session {
     contact: Contact,
     services: Manager,
     reports: Reports,
+    outside: Outside,
     /// Runs until it's stopped
     reporter: JoinHandle<()>,
     /// Runs the services, until it's stopped
@@ -64,12 +69,13 @@ pub struct Session {
 
 impl Session {
     /// Continues with the network this device is in, if there is one. `services` are those that
-    /// it can run.
+    /// it can run. `outside` is for the connections to the hub.
     pub async fn new(
         engine: Handle,
         state: State,
         services: Vec<Arc<dyn Service>>,
         reports: Reports,
+        outside: Outside,
     ) -> Result<Self, Cause> {
         let contact = Contact::default();
         let (services, runner) = manager::new(services, contact.clone());
@@ -80,6 +86,7 @@ impl Session {
             contact,
             services,
             reports,
+            outside,
             reporter,
             runner: Mutex::new(Some(tokio::spawn(runner.run()))),
             task: Mutex::default(),
@@ -96,7 +103,7 @@ impl Session {
 
     fn follow(&self, membership: &Membership, key: SecretKey) -> Result<JoinHandle<()>, Cause> {
         info!(hub = membership.url, "following the hub");
-        let hub = HttpHub::new(membership, &key)?;
+        let hub = HttpHub::new(membership, &key)?.outside(Some(self.outside.clone()));
         let state = self.state.clone();
         let saved = state.network();
         let reports = self.reports.clone();
@@ -124,7 +131,7 @@ impl Session {
 
     pub async fn leave(&self, force: bool) -> Result<(), Cause> {
         let mut task = self.task.lock().await;
-        leave(&self.state, force).await?;
+        leave_from(&self.state, force, Some(self.outside.clone())).await?;
         if let Some(task) = task.take() {
             task.abort();
             // It could still save a network

@@ -64,7 +64,8 @@ would be the same on Android and Linux, core. If not, the OS layer. Change libte
 
 Assumed, not tested:
 
-- Android without root can't route a LAN for others, or read the clipboard in the
+- Android without root can't route a LAN for others (so the hub doesn't offer phones as gateways),
+  or read the clipboard in the
   background.
 - A root daemon on Linux can't reach the desktop clipboard without a helper in the
   user's session (true, see [clipboard.md](clipboard.md)).
@@ -143,6 +144,7 @@ This is the one place where the layers don't separate cleanly:
   but only if it's a WireGuard interface with our key.
 - **Use netlink for system changes.** It reports when a route, rule or address changes,
   so consolidation can react at once, and returns proper error codes. Rejected: running
-  the `ip` command, which needs the binary and polling.
+  the `ip` command, which needs the binary and polling. The firewall of a gateway is the
+  exception, see [lan-routing.md](lan-routing.md#on-the-gateway).
 - Routes go in their own table. See [lan-routing.md](lan-routing.md) for why, and for
   forwarding, NAT and access control.

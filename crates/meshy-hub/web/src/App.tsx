@@ -3,6 +3,7 @@ import { useData } from "./api";
 import { DevicePage } from "./DevicePage";
 import { Invites } from "./Invites";
 import { Overview } from "./Overview";
+import { Routes } from "./Routes";
 import { Services } from "./Services";
 import { SettingsForm } from "./SettingsForm";
 import { applyTheme, savedTheme, type Theme } from "./theme";
@@ -60,6 +61,7 @@ export function App() {
           Invites <small>{invites.length || ""}</small>
         </a>
         <a {...link("services", page === "services")}>Services</a>
+        <a {...link("routes", page === "routes")}>Routes</a>
         <a {...link("settings", page === "settings")}>Settings</a>
         {members.length > 0 && <div className="wide heading">Devices</div>}
         {members.map((m) => (
@@ -81,6 +83,7 @@ export function App() {
         {page === "" && <Overview data={data} />}
         {page === "invites" && <Invites data={data} refresh={refresh} />}
         {page === "services" && <Services data={data} refresh={refresh} />}
+        {page === "routes" && <Routes data={data} refresh={refresh} />}
         {page === "settings" && (
           <>
             <header>
@@ -102,7 +105,7 @@ export function App() {
             refresh={refresh}
           />
         )}
-        {(page === "devices" ? !member : !["", "invites", "services", "settings"].includes(page)) && (
+        {(page === "devices" ? !member : !["", "invites", "services", "routes", "settings"].includes(page)) && (
           <>
             <h1>Not found</h1>
             <p className="intro">

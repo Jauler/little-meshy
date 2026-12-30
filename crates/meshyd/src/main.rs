@@ -14,7 +14,7 @@ use meshy_services::{Clipboard, Echo, Logs};
 use meshy_telio::Telio;
 use meshyd::crash::Marker;
 use meshyd::desktop::Desktop;
-use meshyd::linux::Linux;
+use meshyd::linux::{self, Linux};
 use meshyd::settings::{Settings, SocketPath, StateFolder};
 use meshyd::socket::{self, Asker};
 use meshyd::system;
@@ -105,7 +105,7 @@ async fn answer(session: &Session, asker: Asker, request: Request) -> Response {
         // Anyone who may see the status may also say that it's bad
         Request::Report(text) => session.report(text).await.map(Response::Reported),
         Request::Status => match session.status().await {
-            Ok(Some(status)) => Ok(Response::Status(status)),
+            Ok(Some(status)) => Ok(Response::Status(Box::new(status))),
             Ok(None) => Err(session.problem().await.into()),
             Err(e) => Err(e.into()),
         },
@@ -150,6 +150,7 @@ async fn run(args: Args, settings: Settings, reports: Reports) -> Result<(), Cau
             State::new(args.state.state),
             services,
             reports,
+            Arc::new(linux::keep_outside),
         )
         .await?,
     );

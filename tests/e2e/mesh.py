@@ -121,10 +121,27 @@ log = \"debug\"
         """As in addresses"""
         return self.member(node)["key"].translate({43: "-", 47: "_", 61: None})
 
-    def put(self, path, value):
-        self.run(f"curl -sS --fail-with-body --unix-socket /run/meshy-hub.sock -X PUT "
-                 f"-H 'content-type: application/json' -d '{json.dumps(value)}' "
-                 f"http://hub/v1/{path}")
+    def put(self, path, value, method="PUT"):
+        answer = self.run(
+            f"curl -sS --fail-with-body --unix-socket /run/meshy-hub.sock -X {method} "
+            f"-H 'content-type: application/json' -d '{json.dumps(value)}' http://hub/v1/{path}")
+        return json.loads(answer.stdout or "null")
+
+    def routes(self):
+        return self.put("routes", None, "GET")
+
+    def route(self, network, gateway, *devices, id=None):
+        """A network behind a node, for these nodes or for all. With an id, it changes that one."""
+        keys = [self.member(d)["key"] for d in devices] or None
+        value = {"network": network, "gateway": self.member(gateway)["key"], "devices": keys}
+        if id:
+            self.put(f"routes/{id}", value)
+            return id
+        return self.put("routes", value, "POST")["id"]
+
+    def remove_routes(self):
+        for route in self.routes():
+            self.put(f"routes/{route['id']}", None, "DELETE")
 
     def set(self, **values):
         """Settings for all"""
@@ -210,7 +227,10 @@ class Node(Container):
         return next((p["link"] for p in peers if p["name"] == peer.name), None)
 
     def pings(self, peer, count=3):
-        command = f"ping -c {count} -i 0.2 -W 2 {peer.ip}"
+        return self.pings_ip(peer.ip, count)
+
+    def pings_ip(self, ip, count=3):
+        command = f"ping -c {count} -i 0.2 -W 2 {ip}"
         return self.run(command, check=False).returncode == 0
 
     def echo_contacts(self):

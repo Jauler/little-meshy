@@ -8,6 +8,8 @@ x-node: &node
   stop_grace_period: 1s
   cap_add: [NET_ADMIN]
   devices: [/dev/net/tun]
+  # As in compose.yaml
+  security_opt: [systempaths=unconfined, apparmor=unconfined]
   volumes: [build-cache:/cache:ro]
 
 # Replaces the sender's address, and drops what nobody inside has asked for

@@ -1,5 +1,6 @@
 """Nodes that can't be reached from outside until they have asked the hub where they are."""
 
+import time
 from itertools import permutations
 
 import pytest
@@ -58,6 +59,35 @@ def test_nodes_behind_nat_connect_directly(nat):
         # And not through some way around the router
         endpoints = {p["name"]: p["endpoint"] for p in a.status()["peers"]}
         assert endpoints[b.name].split(":")[0] == ROUTERS[b.name]
+
+
+def test_the_nodes_own_connections_stay_outside(nat):
+    """The route leads to the hub and to the addresses the nodes have from outside. Only here is it
+    used on Linux, as a node in that network has a route of its own."""
+    hub, nodes = nat
+    kernel, neptun1, neptun2 = nodes
+    hub.route("10.88.0.0/24", kernel, neptun1)
+    for node in (kernel, neptun1):
+        node.refresh()
+    has_it = lambda: "meshy0" in neptun1.run("ip route get 10.88.0.2").stdout
+    wait_until(has_it, 20, "the route is there")
+    wait_until(lambda: neptun1.pings_ip("10.88.0.2", 1), 20, "it works")
+    # Longer than it takes to notice a dead path
+    for _ in range(20):
+        time.sleep(1)
+        assert neptun1.link(kernel) == neptun1.link(neptun2) == "direct"
+    # Its gateway goes, but the news about that still arrive
+    kernel.stop()
+    try:
+        assert not neptun1.pings_ip("10.88.0.2", 1)
+        hub.remove_routes()
+        neptun1.refresh()
+        wait_until(lambda: not has_it(), 10, "the route is gone")
+        assert hub.applied(neptun1) == {"state": "applied"}
+    finally:
+        hub.remove_routes()
+        kernel.start()
+    wait_until(lambda: direct(nodes), 60, "all are direct again")
 
 
 def test_only_a_busy_pair_goes_direct(nat):

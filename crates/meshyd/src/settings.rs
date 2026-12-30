@@ -51,8 +51,9 @@ pub enum Adapter {
 pub struct Settings {
     pub adapter: Adapter,
     pub interface: String,
-    /// The routing table for mesh traffic
+    /// The routing table for mesh traffic. The one after it is for networks behind nodes.
     pub table: u32,
+    /// The two after it are for networks behind nodes
     pub rule_priority: u32,
     /// Like `RUST_LOG`
     pub log: String,
@@ -74,6 +75,11 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// For networks behind other nodes
+    pub fn networks_table(&self) -> u32 {
+        self.table + 1
+    }
+
     /// Without a path, the default file is used if it exists
     pub fn read(path: Option<&Path>) -> Result<Self, FileError> {
         let file = path.unwrap_or(Path::new(DEFAULT_CONFIG));
@@ -95,9 +101,13 @@ impl Settings {
         if name.is_empty() || name.len() > MAX_INTERFACE_NAME || !name.chars().all(valid) {
             return Err("interface: use 1 to 15 letters, digits, dashes, dots or underscores");
         }
-        // The kernel's own tables: unspecified, default, main and local
-        if matches!(self.table, 0 | 253..=255) {
-            return Err("table: 0 and 253 to 255 are used by the system");
+        // The kernel's own tables: unspecified, default, main and local. We also use the next.
+        if matches!(self.table, 0 | 252..=255 | u32::MAX) {
+            return Err("table: 0 and 252 to 255 are used by the system");
+        }
+        // The kernel's rule for its main table has 32766, and ours have to come before
+        if self.rule_priority > 32763 {
+            return Err("rule_priority: use at most 32763");
         }
         Ok(())
     }
@@ -146,7 +156,10 @@ mod tests {
             "interface = \"\"",
             "interface = \"a name\"",
             "interface = \"sixteen-letters-\"",
+            "table = 252",
             "table = 254",
+            "table = 4294967295",
+            "rule_priority = 32764",
         ] {
             fs::write(&file, bad).unwrap();
             assert!(Settings::read(Some(&file)).is_err(), "{bad}");

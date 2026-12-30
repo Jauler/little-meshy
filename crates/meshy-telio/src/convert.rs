@@ -48,11 +48,28 @@ fn peer_config(peer: &MeshPeer) -> Peer {
             Direct::Always => DirectMode::Always,
             Direct::Never => DirectMode::Never,
         },
+        routed_subnets: peer.networks.iter().copied().map(Into::into).collect(),
         is_local: true,
         // Only takes effect with libtelio's firewall, which isn't built in
         allow_incoming_connections: true,
         ..Default::default()
     }
+}
+
+/// `config` without the networks that another peer has at the moment, or `None` if there are none
+pub fn without_moved(config: &Config, current: &[mesh::Node]) -> Option<Config> {
+    let mut config = config.clone();
+    let mut moved = false;
+    for peer in config.peers.iter_mut().flatten() {
+        let key = peer.base.public_key;
+        let others = || current.iter().filter(|n| n.public_key != key);
+        peer.routed_subnets.retain(|network| {
+            let stays = !others().any(|n| n.allowed_ips.contains(network));
+            moved |= !stays;
+            stays
+        });
+    }
+    moved.then_some(config)
 }
 
 /// libtelio tries relays in the order of their weight, which is the order in the file
@@ -193,12 +210,14 @@ mod tests {
         let peer = |(n, direct)| MeshPeer {
             node: node(n),
             direct,
+            networks: vec![format!("10.{n}.0.0/16").parse().unwrap()],
         };
         let peers = [(2, Direct::Busy), (3, Direct::Always), (4, Direct::Never)];
         let config = config(&Mesh {
             node: node(1),
             peers: peers.map(peer).into(),
             relays: vec![relay(8, true), relay(9, false)],
+            gateway_to: vec![],
         });
         assert_eq!(config.this.public_key.0, [1; 32]);
         let peers = config.peers.unwrap();
@@ -207,6 +226,7 @@ mod tests {
         assert_eq!(modes, [OnDemand, Always, Never]);
         assert_eq!(peers[1].public_key.0, [3; 32]);
         assert_eq!(peers[1].ip_addresses, Some(vec![node(3).ip.into()]));
+        assert_eq!(peers[1].routed_subnets, ["10.3.0.0/16".parse().unwrap()]);
 
         let servers = config.derp_servers.unwrap();
         assert_eq!(servers[0].get_address(), "https://relay8:8765");
@@ -214,6 +234,33 @@ mod tests {
         assert!(servers[0].weight < servers[1].weight);
         assert_ne!(servers[0].public_key, servers[1].public_key);
         assert_eq!((servers[0].stun_port, servers[0].stun_ping_port), (0, 0));
+    }
+
+    #[test]
+    fn only_moved_networks_are_taken_away() {
+        let [one, two, three] = [1, 2, 3].map(|n| format!("10.{n}.0.0/16").parse().unwrap());
+        let peer = |(n, networks)| MeshPeer {
+            node: node(n),
+            direct: Direct::Busy,
+            networks,
+        };
+        let wanted = config(&Mesh {
+            node: node(1),
+            peers: [(2, vec![one, two]), (3, vec![three])].map(peer).into(),
+            relays: vec![],
+            gateway_to: vec![],
+        });
+        let current = |two_is_at: u8| {
+            [(2, one), (two_is_at, two)].map(|(n, network)| mesh::Node {
+                public_key: PublicKey([n; 32]),
+                allowed_ips: vec![network.into()],
+                ..Default::default()
+            })
+        };
+        assert!(without_moved(&wanted, &current(2)).is_none());
+        let peers = without_moved(&wanted, &current(3)).unwrap().peers.unwrap();
+        assert_eq!(peers[0].routed_subnets, [one.into()]);
+        assert_eq!(peers[1].routed_subnets, [three.into()]);
     }
 
     #[test]

@@ -25,6 +25,7 @@ use crate::config::Mesh;
 #[cfg(doc)]
 use crate::config::Node;
 use crate::keys::{PublicKey, SecretKey};
+use crate::os::Networks;
 use crate::services::{Run, Service, ServiceReport};
 use crate::settings::Settings;
 
@@ -296,6 +297,8 @@ pub struct Report {
     /// Those that aren't off
     #[serde(default)]
     pub services: Vec<ServiceReport>,
+    #[serde(default)]
+    pub networks: Networks,
 }
 
 /// Why a request failed, as described in RFC 9457

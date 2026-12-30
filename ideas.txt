@@ -2,11 +2,9 @@ Things to maybe do. One per line, newest at the bottom. Delete when done or drop
 
 - Hub: its image in releases, so that nobody has to build it
 - Hub: a "changed" message through the mesh instead of asking every 5 minutes
-- LAN routing in meshy-core and meshyd (doc/lan-routing.md)
 - Overview page of the network, served locally by any node
 - Windows support
 - ESP32 or similar: separate relay-only client
-- Nodes announce their own subnets, accepted only where allowed (doc/membership.md)
 - File sharing: every device can easily send files to and receive files from the others
 - Clipboard sharing: the rest of doc/clipboard.md. Images, X11 and GNOME, and copies that a sleeping laptop missed
 - Terminal access to other devices with minimal friction (may depend on the platform)
@@ -22,3 +20,4 @@ Things to maybe do. One per line, newest at the bottom. Delete when done or drop
 - meshyd: update itself when told to by the hub, for one device or all, from the web page. The hub should only say which version. The package comes from the GitHub release, and the device checks a signature, so that a hub taken over by someone can't install anything it wants. Needs signed Debian packages, going back when the new version doesn't connect, and root rights for the installation. Android can't install without the user, so there only a notice
 - Android: when targetSdk goes to 37 (Android 17), the app has to ask for ACCESS_LOCAL_NETWORK. It covers UDP to devices in the LAN, so without it direct paths there would probably fail, and nothing would say why (read in the docs, not tested)
 - Services: one HTTP server per device instead of one in each service that needs it. A part of the service manager runs it, and services register their paths there. Only for those that want HTTP: others keep opening whatever they need, as one server for all was rejected for that reason (doc/services.md). The port is still picked by the system and found through the hub
+- Proxy single TCP and UDP ports into a LAN, next to routes (doc/lan-routing.md). It needs no root, so a phone could be the gateway too

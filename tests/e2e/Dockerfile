@@ -2,7 +2,7 @@
 # sway is a desktop for the shared clipboard, which works without a screen.
 FROM debian:bookworm-slim AS node
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        curl iproute2 iptables iputils-ping procps \
+        curl iproute2 iptables iputils-ping nftables procps socat \
         sway wl-clipboard && rm -rf /var/lib/apt/lists/*
 ENV PATH=/cache/target/debug:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 CMD ["sleep", "infinity"]

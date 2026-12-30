@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { sentence } from "./text";
-import type { HubInfo, MemberInfo, OpenInvite, Settings } from "./types";
+import type { HubInfo, MemberInfo, OpenInvite, RouteInfo, Settings } from "./types";
 
 /** Everything the pages show. Always from one moment, so that parts fit together. */
 export type Data = {
@@ -8,6 +8,7 @@ export type Data = {
   members: MemberInfo[];
   invites: OpenInvite[];
   settings: Settings;
+  routes: RouteInfo[];
 };
 
 const REFRESH_MS = 10_000;
@@ -46,13 +47,14 @@ export function useData() {
 
   const refresh = useCallback(async () => {
     try {
-      const [hub, members, invites, settings] = await Promise.all([
+      const [hub, members, invites, settings, routes] = await Promise.all([
         request<HubInfo>("GET", "hub"),
         request<MemberInfo[]>("GET", "members"),
         request<OpenInvite[]>("GET", "invites"),
         request<Settings>("GET", "settings"),
+        request<RouteInfo[]>("GET", "routes"),
       ]);
-      setData({ hub, members, invites, settings });
+      setData({ hub, members, invites, settings, routes });
       setFailure("");
     } catch (error) {
       setFailure(message(error));

@@ -8,6 +8,7 @@ mod log;
 mod os;
 
 use std::future::Future;
+use std::os::fd::{AsRawFd, BorrowedFd};
 use std::path::Path;
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -351,15 +352,21 @@ impl MeshNode {
         let (engine, inbox) = engine::queue();
         let handle = engine.clone();
         let protector = Arc::new(ProtectWith(platform.clone()));
+        let for_hub = protector.clone();
         let telio = Telio::new(
             move || handle.wake(Trigger::LinksChanged),
             Some(protector as Arc<dyn Protector>),
         )
         .map_err(MeshError::new)?;
         let task = runtime.spawn(engine::run(inbox, telio, Android::new(platform.clone())));
+        let outside = Arc::new(move |socket: BorrowedFd<'_>| {
+            // It says so itself when it fails, and mostly the connection works anyway
+            let _ = for_hub.make_external(socket.as_raw_fd());
+        });
         let clipboard = Phone::new(platform);
         let services = services(clipboard.clone());
-        let session = runtime.block_on(Session::new(engine.clone(), state, services, reports()?));
+        let session = Session::new(engine.clone(), state, services, reports()?, outside);
+        let session = runtime.block_on(session);
         Ok(Arc::new(Self {
             engine,
             session: Arc::new(session.map_err(MeshError::new)?),

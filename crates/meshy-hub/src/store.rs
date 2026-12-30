@@ -1,6 +1,7 @@
 //! Members, invites and settings, kept in the [database](crate::db).
 
 mod pairs;
+mod routes;
 mod services;
 mod traffic;
 
@@ -11,6 +12,7 @@ use std::path::Path;
 use std::str::FromStr;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use ipnet::Ipv4Net;
 use meshy_core::config::{is_name, Network, Node, Relay, MESH_NET, NAME_RULE};
 use meshy_core::hub::InviteSecret;
 use meshy_core::keys::PublicKey;
@@ -25,6 +27,7 @@ use tracing::debug;
 use crate::db;
 use crate::files::FileError;
 
+pub use routes::{parse_network, RouteId};
 pub use services::Entry;
 #[cfg(test)]
 pub use traffic::{DeviceTraffic, Paths};
@@ -84,6 +87,20 @@ pub enum Refused {
     BadService(String),
     #[error("this device doesn't offer {0}")]
     NotOffered(ServiceName),
+    #[error("this route can't work: {0}")]
+    BadRoute(String),
+    #[error("{0} can't be a gateway. That needs Linux, and a version of meshyd that can do it")]
+    NoGateway(String),
+    #[error(
+        "there is a route to {network} through {gateway} already, which also applies to {devices}"
+    )]
+    RouteTaken {
+        network: Ipv4Net,
+        gateway: String,
+        devices: String,
+    },
+    #[error("there is no such route")]
+    NoRoute,
     #[error("nobody transfers that much")]
     BadTraffic,
     #[error("the database doesn't work: {0}")]
@@ -300,6 +317,7 @@ impl Store {
         Ok(Network {
             nodes: nodes.collect(),
             pairs: pairs::pairs(&self.db)?,
+            routes: self.routes()?.into_iter().map(|(_, r)| r).collect(),
             relays: vec![relay.clone()],
         })
     }

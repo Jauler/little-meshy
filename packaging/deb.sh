@@ -73,6 +73,7 @@ install -Ds --strip-program="$strip" -m 755 -t "$root/usr/bin" "$built/meshyd" "
 install -d -m 755 "$root/etc/meshy"
 cp packaging/meshyd.service "$work"
 package meshyd "" <<'C'
+Recommends: nftables
 Description: little-meshy, a peer-to-peer mesh VPN for personal use
  The daemon meshyd and the command line tool meshy.
 C

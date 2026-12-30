@@ -63,7 +63,8 @@ or real waiting: tests pause tokio's clock, which works as long as core only use
 - `./dev cov` fails when a line isn't covered. An unreachable line usually means the code
   is structured wrongly, not that the rule needs an exception.
 - The thin code that calls the real libtelio is in its own crate, `meshy-telio`. Keep
-  logic out of it. E2E covers it.
+  logic out of it. E2E covers it, and one test starts libtelio with a real tun device, which
+  `./dev test` passes in.
 - For consolidation, always test that a second run with nothing changed does nothing,
   and that a failed step is retried.
 

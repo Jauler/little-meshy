@@ -3,10 +3,13 @@
 use std::fmt;
 use std::net::{Ipv4Addr, SocketAddr};
 
+use ipnet::Ipv4Net;
 use serde::{Deserialize, Serialize};
 
+use crate::config::Access;
 use crate::keys::PublicKey;
 use crate::manager::Provider;
+use crate::os::Networks;
 use crate::services::ServiceReport;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,6 +44,9 @@ pub struct PeerStatus {
     pub link: Link,
     /// Where packets go. Only known for direct links.
     pub endpoint: Option<SocketAddr>,
+    /// What can be reached through it
+    #[serde(default)]
+    pub networks: Vec<Ipv4Net>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,6 +67,12 @@ pub struct Status {
     /// Who runs which services in the network, including this device
     #[serde(default)]
     pub providers: Vec<Provider>,
+    /// What others can reach through this device
+    #[serde(default)]
+    pub gateway_to: Vec<Access>,
+    /// What the system makes of the networks
+    #[serde(default)]
+    pub networks: Networks,
     /// What currently can't be done. It's retried until it works.
     pub problems: Vec<String>,
 }
@@ -92,10 +104,13 @@ mod tests {
                 key,
                 link,
                 endpoint: None,
+                networks: vec![],
             }],
             settings_problem: None,
             services: vec![],
             providers: vec![],
+            gateway_to: vec![],
+            networks: Networks::default(),
             problems: vec![],
         };
         assert!(status(true, Link::Offline).is_connected());
