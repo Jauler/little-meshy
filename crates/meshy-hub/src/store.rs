@@ -582,6 +582,7 @@ pub mod tests {
 
         // Fine alone, but not with what the phone does differently
         let settings = |idle_bytes_per_sec| Settings {
+            upgrade_bytes_per_sec: 500,
             idle_bytes_per_sec,
             ..Default::default()
         };

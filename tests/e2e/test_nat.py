@@ -68,7 +68,8 @@ def test_only_a_busy_pair_goes_direct(nat):
     for node in one_by_one(nodes):
         node.refresh()
     wait_until(lambda: kernel.link(neptun1) == "idle", 30, "nobody talks")
-    kernel.run(f"ping -i 0.1 -s 1000 {neptun1.ip} > /dev/null & sleep 0.1")
+    # Light use is enough, less than typing over ssh
+    kernel.run(f"ping {neptun1.ip} > /dev/null & sleep 0.1")
     both = lambda: kernel.link(neptun1) == "direct" == neptun1.link(kernel)
     wait_until(both, 60, "the busy pair goes direct")
     assert kernel.link(neptun2) == "idle"

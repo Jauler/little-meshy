@@ -59,7 +59,7 @@ the others:
   "derp": {"tcp_keepalive": 600, "derp_keepalive": 600, "enable_polling": false},
   "direct": {
     "endpoint_interval_secs": 120,
-    "on_demand": {"upgrade_bytes_per_sec": 500, "idle_bytes_per_sec": 100, "idle_timeout_secs": 60}
+    "on_demand": {"upgrade_bytes_per_sec": 120, "idle_bytes_per_sec": 100, "idle_timeout_secs": 300}
   }
 }
 ```
@@ -69,7 +69,7 @@ the others:
 | `nurse: null` | Its measurements ping peers. It is on by default in JSON | None for us |
 | `proxying: null` | The relay connection needs no WireGuard keepalives. Also stops the retries to offline peers | An idle peer is reported as `connecting` after 3 minutes. Don't show that as offline |
 | `stun`, `vpn: null` | The same, for the STUN peer and VPN servers | Behind NAT, a VPN server can't send us anything new after a quiet period, until we send first |
-| `on_demand` | Only peers with traffic get a direct path, see [below](#direct-paths-on-demand) | Slow traffic stays on the relay |
+| `on_demand` | Only peers with traffic get a direct path, see [below](#direct-paths-on-demand) | Single small messages stay on the relay |
 | `direct: 25` | Only busy peers pay for it, so it can be short | A dead direct path is noticed after 75 s, three times the value |
 | `tcp_keepalive: 600` | See below | An idle dead relay connection is noticed after about 10 minutes |
 | `derp_keepalive: 600` | Asks the relay to send less often | [Our hub](hub.md) follows it, `derper` and Nord's don't |
@@ -95,13 +95,13 @@ Speed is everything sent to and received from the peer, averaged over 10 s:
 - In between, stay on the current path, so that it doesn't alternate.
 
 ```
-            speed >= 500 B/s                 direct path verified
+            speed >= 120 B/s                 direct path verified
  +---------+ --------------> +-------------+ -----------> +-----------+
  | RELAYED |                 | CONNECTING  |              | UPGRADING |
  |  quiet  | <-------------- | still relay |              |   15 s    |
- +---------+ speed < 500 B/s +-------------+              +-----------+
+ +---------+ speed < 120 B/s +-------------+              +-----------+
       ^                                                         | 15 s, peer heard
-      |            < 100 B/s for 60 s                           v
+      |            < 100 B/s for 300 s                          v
       +--------------- or nothing received for 75 s ------- +--------+
                                                             | DIRECT |
                                                             +--------+
@@ -128,21 +128,51 @@ Why it is like this:
 - **Verified direct addresses of quiet peers are dropped.** Otherwise the next upgrade
   could use an outdated one, and lose traffic until that is noticed.
 - **Keepalives, handshakes and pings need no special handling.** They stay below the
-  idle limit, as long as direct paths aren't checked too often: with `direct: 5` they make
-  100 B/s, and the path stays open forever (tested). The hub refuses such settings.
+  idle limit: with `direct: 25` an unused path had at most 824 bytes in any 10 s (tested).
+- **`idle_bytes_per_sec` can't be 0**, or as low as those 824 bytes: the path would keep itself
+  open forever. With `direct: 5` even 100 B/s is too low (tested). What counts is the busiest
+  10 s, not the average of 23 B/s. The hub refuses such settings.
+- **5 minutes until going back**, so that in practice only the timer ends a direct path: three
+  keys typed over ssh within 10 s start it again. It was 60 s, so that the phone's
+  modem could sleep sooner.
   Rejected: recognizing them by size, because a TCP SYN looks like a
   handshake with neptun.
 - **Rejected: any packet as the trigger.** One small message every 30 s would keep the
   path open forever.
 
-The limits come from a simulation. At 1000 B/s, typing over ssh stayed on the relay. At
-250 B/s, every 3 KB clipboard copy opened a direct path, and the modem was on 60% of the
-time instead of 23%.
+**The limit is 120 B/s, so 1.2 KB within 10 s**, because light use such as ssh should be direct.
+It was 500, from a simulation with invented ssh traffic. Measured through WireGuard, with a
+round trip of 120 ms:
+
+| Use | Average over 10 s |
+|---|---|
+| One key and its echo, OpenSSH 9.2 | 350 bytes, so 35 B/s |
+| Short commands with pauses, OpenSSH 9.2 | 459 B/s in the median, up to 979 |
+| Short commands with pauses, OpenSSH 10.0, which hides the typing speed with extra packets | 5224 B/s in the median |
+| `ls`, `w` or `pwd` every 20 s, OpenSSH 9.2 | up to 211 B/s |
+| A log with a new line every 2 s | 144 B/s |
+| Idle ssh, with `ServerAliveInterval` 30 | up to 35 B/s |
+
+- **The price**, as the share of time that a phone's modem is on (calculated):
+
+  | Use | 500 B/s, 60 s | 120 B/s, 60 s | 120 B/s, 300 s |
+  |---|---|---|---|
+  | 2 minutes of ssh every 30 minutes | 24% | 24% | 33% |
+  | 3 KB every 10 minutes | 17% | 25% | 51% |
+  | 3 KB every 2 minutes, such as a shared clipboard | 23% | 60% | 85% |
+
+  From 250 down to 120 B/s nothing changed in that calculation.
+- **It rarely alternates, though the two limits are close**, because going back takes 5 minutes
+  in a row below the lower one. Even with 60 s, random traffic of 90 to 150 B/s went direct less
+  than once per hour and stayed there (calculated).
+- **Not lower:** at 100 B/s a single message of 1 KB opens a direct path, and it would leave
+  no distance to `idle_bytes_per_sec`.
 
 Things to know:
 
 - **All nodes need it.** Pings from a node without it keep the path direct.
-- Slow but delay-sensitive traffic, such as a plain `ping`, stays on the relay.
+- A plain `ping` once per second is 256 B/s, so it goes direct after a few seconds.
+- A hub on which someone has saved settings keeps its old limit, see [hub.md](hub.md).
 - `idle_timeout_secs` is at least 15, because relayed packets are ignored for that long
   after an upgrade. `idle_bytes_per_sec` can't be above `upgrade_bytes_per_sec`.
 - **A relay connection that died silently is now worse**: a quiet node can't be reached
@@ -151,7 +181,7 @@ Things to know:
 Tested in the lab, with 5 pings/s as the traffic:
 
 - Direct after 5-7 s, relayed until then, and back on the relay about 70 s after the
-  traffic stops. At most 1 of 150 pings was lost on the way to direct.
+  traffic stops, with the timeout of 60 s from then. At most 1 of 150 pings was lost on the way to direct.
 - Resuming traffic 62 to 74 s after it stopped, so around the return to the relay: none
   of 800 pings lost.
 - With kernel WireGuard on the other nodes, with STUN, through a simulated NAT on the

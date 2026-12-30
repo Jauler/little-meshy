@@ -68,6 +68,12 @@ const FIRST_CONTACT_SECS: u32 = 25;
 /// both ends, 4 packets of 128 bytes, and WireGuard adds keepalives.
 const DIRECT_CHECK_BYTES: u32 = 600;
 
+/// WireGuard's new session every 2 minutes, which can come at the same time as a check
+const HANDSHAKE_BYTES: u32 = 280;
+
+/// libtelio averages the speed over this period
+const SPEED_WINDOW_SECS: u32 = 10;
+
 /// Values in which a device differs, by the names in [`Settings`]
 pub type Overrides = Map<String, Value>;
 
@@ -79,9 +85,9 @@ impl Default for Settings {
             poll_minutes: 5,
             providers: vec![Provider::Local, Provider::Stun, Provider::Upnp],
             endpoint_interval_secs: 120,
-            upgrade_bytes_per_sec: 500,
+            upgrade_bytes_per_sec: 120,
             idle_bytes_per_sec: 100,
-            idle_timeout_secs: 60,
+            idle_timeout_secs: 300,
             keepalive_direct_secs: 25,
             keepalive_relayed_secs: 0,
             keepalive_stun_secs: 0,
@@ -155,11 +161,15 @@ impl Settings {
             problems.insert("idle_bytes_per_sec", text.into());
         }
         // Otherwise a direct path keeps itself busy
-        let least = DIRECT_CHECK_BYTES.div_ceil(self.keepalive_direct_secs.max(1));
+        let checks = SPEED_WINDOW_SECS.div_ceil(direct.max(1));
+        let least = (checks * DIRECT_CHECK_BYTES + HANDSHAKE_BYTES).div_ceil(SPEED_WINDOW_SECS);
         if self.direct == Direct::Busy && self.idle_bytes_per_sec < least {
             let text = "the checks of a direct path alone are more than that. Use at least";
-            let or = "here, or check direct paths less often";
-            problems.insert("idle_bytes_per_sec", format!("{text} {least} {or}"));
+            let or = match checks {
+                1 => "",
+                _ => " here, or check direct paths less often",
+            };
+            problems.insert("idle_bytes_per_sec", format!("{text} {least}{or}"));
         }
         if self.providers.is_empty() && self.direct != Direct::Never {
             let text = "without any of these, no direct path can be found";
@@ -259,9 +269,9 @@ mod tests {
                 "providers": ["local", "stun", "upnp"],
                 "endpoint_interval_secs": 120,
                 "on_demand": {
-                    "upgrade_bytes_per_sec": 500,
+                    "upgrade_bytes_per_sec": 120,
                     "idle_bytes_per_sec": 100,
-                    "idle_timeout_secs": 60,
+                    "idle_timeout_secs": 300,
                 },
             },
             "multicast": false,
@@ -352,9 +362,16 @@ mod tests {
             ..Default::default()
         };
         let problem = &settings.problems()["idle_bytes_per_sec"];
-        assert!(problem.contains("at least 120 here"), "{problem}");
-        settings.idle_bytes_per_sec = 120;
+        assert!(problem.contains("at least 148 here"), "{problem}");
+        settings.idle_bytes_per_sec = 148;
+        settings.upgrade_bytes_per_sec = 148;
         assert!(settings.problems().is_empty());
+
+        // The speed around a check counts, however rare the checks are
+        settings.keepalive_direct_secs = 25;
+        settings.idle_bytes_per_sec = 60;
+        let problem = &settings.problems()["idle_bytes_per_sec"];
+        assert!(problem.ends_with("at least 88"), "{problem}");
         settings.idle_bytes_per_sec = 0;
         settings.direct = Direct::Always;
         assert!(settings.problems().is_empty(), "not needed then");
