@@ -19,6 +19,26 @@ meshy-e2e-kernel1-1 meshy status`. Build results are in the volume `meshy-build-
 
 GitHub runs all of this as well, see [ci.md](ci.md).
 
+### On another computer
+
+`./dev on root@100.64.1.10 e2e --android` does the same on littleworker over SSH, building included.
+Any other computer works too. The address is the one in our own mesh, see `CLAUDE.md`.
+`check`, `test`, `cov`, `lint` and `android` work too. So two checkouts can be tested at the same
+time, one here and one there.
+
+- The first run of a checkout there takes about 10 minutes longer, to build everything once.
+- It needs Docker, rsync, Python and pytest, and for the phone `/dev/kvm` and the emulator from
+  the Android SDK in `/var/lib/meshy-dev/sdk`. The build images are made on first use.
+- It sends what git would take, also without a commit, so `signing/` stays here. Files are
+  compared by content.
+- **Each checkout has a folder and a build cache of its own there**, by the name of its folder.
+  Here, all checkouts share one cache and overwrite each other's results. That's also why
+  nobody may build while the E2E tests of another checkout run here: the containers start the
+  programs from the cache.
+- Only one E2E run at a time per computer, because of the names and addresses of the
+  containers. A second one waits. The phone needs 3 to 5 GB of memory, so two are too much
+  for most computers anyway.
+
 ## Levels
 
 | Level | Covers | Runs |
@@ -89,7 +109,10 @@ one restarts nodes while others are still connecting to them.
 On the phone, ask the app for its status, don't search its log: Android drops lines when
 there are many, and a test once failed because of that.
 
-Keep it isolated from the internet: own relay, and a network without a way out.
+Keep it isolated from the internet: own relay, and networks without a way out. They have no
+masquerading, or no default route, instead of being `internal`: with some versions of Docker, an
+internal one also drops what goes through our own routers or to a mesh address. That made tests
+fail on one computer and pass on another.
 
 Every run leaves complete logs in `tests/e2e/logs/`, also when all is well. The next run
 replaces them.

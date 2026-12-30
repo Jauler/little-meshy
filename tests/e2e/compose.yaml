@@ -36,11 +36,13 @@ services:
     networks: [lan]
 
 networks:
-  # Without a gateway to the outside, so nothing can depend on the internet
+  # Nothing can depend on the internet, as answers from there wouldn't find the way back. Not
+  # "internal", as some versions of Docker then drop what goes to a mesh address over this
+  # network, and one test does that.
   lan:
-    internal: true
+    driver_opts: { com.docker.network.bridge.enable_ip_masquerade: "false" }
     # Automatic addresses stay clear of the fixed one
     ipam: { config: [{ subnet: 10.77.0.0/24, ip_range: 10.77.0.128/25 }] }
 
 volumes:
-  build-cache: { external: true, name: meshy-build-cache }
+  build-cache: { external: true, name: "${MESHY_CACHE:-meshy-build-cache}" }

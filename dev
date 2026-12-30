@@ -21,6 +21,7 @@ usage() {
                      the same for the release APK, not signed
 ./dev run <cmd>      any command in the Linux build container
 ./dev run-android    the same in the Android build container
+./dev on <host> ...  tests on another computer over SSH, e.g. ./dev on root@100.64.1.10 e2e
 U
 }
 
@@ -32,7 +33,7 @@ in_container() {
     tty=; [ -t 0 ] && [ -t 1 ] && tty=-it
     # The caches are volumes, so they survive and stay out of the source tree
     docker run --rm $tty --init --user "$(id -u):$(id -g)" ${DOCKER_ARGS:-} \
-        -v meshy-build-cache:/cache -v "$PWD:$PWD" -w "$PWD" "meshy-build:$stage" "$@"
+        -v "${MESHY_CACHE:-meshy-build-cache}:/cache" -v "$PWD:$PWD" -w "$PWD" "meshy-build:$stage" "$@"
 }
 
 fmt() { in_container linux cargo fmt --all -- --check; }
@@ -53,11 +54,12 @@ cov() {
 }
 
 # The tests of the Linux layer change interfaces and routes. unshare gives them a network
-# of their own and root rights in it, which Docker's system call filter would forbid.
+# of their own and root rights in it, which Docker's system call filter would forbid, and
+# its AppArmor profile where that is in use.
 tests() {
     # The network unshare gives them can't download anything
     in_container linux cargo fetch --locked --target x86_64-unknown-linux-gnu
-    DOCKER_ARGS="${DOCKER_ARGS:-} --security-opt seccomp=unconfined" \
+    DOCKER_ARGS="${DOCKER_ARGS:-} --security-opt seccomp=unconfined --security-opt apparmor=unconfined" \
         in_container linux unshare -rn sh -c 'ip link set lo up && exec cargo test --locked "$@"' sh "$@"
 }
 
@@ -94,7 +96,12 @@ cmd=${1:-help}; [ $# -gt 0 ] && shift
 case $cmd in
     test) tests "$@" ;;
     cov) cov ;;
-    e2e) python3 -m pytest -q -p no:cacheprovider tests/e2e "$@" ;;
+    on) sh docker/on.sh "$@" ;;
+    e2e)
+        # Containers have the same names in every checkout, so a second run would take them over
+        exec 8> /tmp/meshy-e2e.lock
+        flock -n 8 || { echo "waiting for another E2E run on this computer"; flock 8; }
+        python3 -m pytest -q -p no:cacheprovider tests/e2e "$@" ;;
     lint) web; fmt; clippy ;;
     web) web ;;
     types) types ;;

@@ -22,6 +22,7 @@ x-router: &router
     - sh
     - -ec
     - |
+      ip route del default || true
       outside=$$(ip -o addr | awk '/ 10\.88\.0\./ { print $$2 }')
       iptables -t nat -A POSTROUTING -o $$outside -j MASQUERADE
       iptables -A INPUT -i $$outside -j DROP
@@ -40,10 +41,13 @@ services:
   neptun2: { <<: *node, networks: [home3] }
 
 networks:
+  # The homes aren't internal: for those, some versions of Docker drop everything that goes to
+  # another network, also through our routers. There is no way to the internet nevertheless, as
+  # the only route leads to the router, and the routers have none.
   outside: { internal: true, ipam: { config: [{ subnet: 10.88.0.0/24 }] } }
-  home1: { internal: true, ipam: { config: [{ subnet: 10.88.1.0/24 }] } }
-  home2: { internal: true, ipam: { config: [{ subnet: 10.88.2.0/24 }] } }
-  home3: { internal: true, ipam: { config: [{ subnet: 10.88.3.0/24 }] } }
+  home1: { ipam: { config: [{ subnet: 10.88.1.0/24 }] } }
+  home2: { ipam: { config: [{ subnet: 10.88.2.0/24 }] } }
+  home3: { ipam: { config: [{ subnet: 10.88.3.0/24 }] } }
 
 volumes:
-  build-cache: { external: true, name: meshy-build-cache }
+  build-cache: { external: true, name: "${MESHY_CACHE:-meshy-build-cache}" }

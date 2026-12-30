@@ -15,6 +15,13 @@ doc wrong, or involves a decision worth keeping, update `doc/` in the same chang
 `./dev check` has to pass before a commit. Run `./dev e2e` too when nodes might behave
 differently, with `--android` for changes to core or the app. See `doc/testing.md`.
 
+Several sessions share this computer, its build cache and the names of the E2E containers. So
+run the slow things on littleworker, where each checkout has its own:
+`./dev on root@100.64.1.10 e2e --android`. **Use this mesh address, not its LAN name**, so that
+our own network gets real use. If the mesh doesn't work, that's a finding: collect evidence on
+both ends first (`meshy status`, `journalctl -u meshyd`, the hub's page), note it in `bugs.txt`
+or fix it, and only then go on with `root@littleworker`.
+
 ## libtelio submodule
 
 - Our patches live on its `meshy` branch, based on v8.1.3. Keep them few and small;
