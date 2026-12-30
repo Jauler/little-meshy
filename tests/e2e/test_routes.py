@@ -279,7 +279,10 @@ def test_gateways_are_only_reached_where_they_can_be(homes, mesh):
         rf"connection changed peer={gateway} link=direct endpoint=Some\((.*):", new(node)))
     pairs = [(node, gateway) for node in others for gateway in gateways]
     wait_until(lambda: all(paths(*pair) for pair in pairs), 60, "all are direct again")
-    wait_until(lambda: all(node.link(g) == "direct" for node, g in pairs), 60, "they stay direct")
+    # The others can still show the path to the process that is gone, and are out of reach until they
+    # notice. The next tests need them.
+    both = lambda node, gateway: node.link(gateway) == "direct" == gateway.link(node)
+    wait_until(lambda: all(both(*pair) for pair in pairs), 60, "in both directions")
     found = {f"{node} to {gateway}": paths(node, gateway) for node, gateway in pairs}
     assert all(ip.startswith("10.77.") for ips in found.values() for ip in ips), found
 
