@@ -47,6 +47,7 @@ On the `meshy` branch. All could go upstream.
 | Connect directly only to peers with enough traffic | Battery, same. Off unless set |
 | Let single peers be connected directly always or never | See [battery.md](battery.md#always-or-never-for-single-pairs). A field of `config::Peer`, on demand unless set |
 | Upgrade busy peers of kernel WireGuard without relayed keepalives | Two Linux machines stayed on the relay, see [past_bugs](past_bugs/linux-pairs-stay-relayed.md) |
+| Ignore pongs of old pings | Nodes switched to addresses that no longer worked, see [past_bugs](past_bugs/old-ping-answers.md). Also reads all waiting packets when STUN resumes |
 | Keep private and preshared keys out of the log | Written at debug level: to WireGuard in every build, from it in debug builds. `Hidden` still shows names and addresses in debug builds |
 | Tell the bytes exchanged with each peer | For the hub's web page, see [hub.md](hub.md#traffic-and-paths). Only adds `Device::peer_traffic` |
 | Send all STUN requests through WireGuard | See [stun.md](stun.md). Off unless `stun_ping_port` is set |
