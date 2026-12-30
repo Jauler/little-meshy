@@ -2,7 +2,6 @@ Things to maybe do. One per line, newest at the bottom. Delete when done or drop
 
 - Hub: its image in releases, so that nobody has to build it
 - Hub: a "changed" message through the mesh instead of asking every 5 minutes
-- Install meshyd on a real machine with the Debian package
 - LAN routing in meshy-core and meshyd (doc/lan-routing.md)
 - Overview page of the network, served locally by any node
 - Try direct connections across real NATs, such as the phone on mobile data or another phone's hotspot
@@ -21,3 +20,4 @@ Things to maybe do. One per line, newest at the bottom. Delete when done or drop
 - Log collector for analysing failures, which should run mostly automatically
 - Traffic: save the totals on the device when it stops, as what wasn't sent to the hub yet is lost (doc/hub.md)
 - Traffic: a button on the web page that tests the speed between two devices
+- Android: turn the VPN on again after the app was updated, if it was on before. An update stops the app, and the device stays out of the mesh until someone opens it
