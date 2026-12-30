@@ -16,3 +16,4 @@ Say where it is and how it was found (seen, or only read in code).
 - dev: checkouts of this repo in several folders share meshy-build-cache, and cargo may use results of the other one; the hub was once deployed without its web page because of that. ./dev hub works around it, the rest doesn't (seen)
 - libtelio: for 15 s after a switch to the direct path, packets of that peer from the relay are dropped, so a peer that restarts in that time can't connect over the relay until they are over (seen in E2E)
 - libtelio: a peer counts as connected for 180 s after the last handshake, so our status can show one that has restarted or gone away as "relay" that long, instead of "idle" (seen in E2E)
+- libtelio: the unit test stun_ipv6v4_fallback fails rarely on a busy machine, about 1 in 400 (seen in lab). Probably because it pauses the clock but uses real sockets, not proven

@@ -45,7 +45,7 @@ On the `meshy` branch. All could go upstream.
 | Make client TCP keepalive to DERP configurable | Battery, see [battery.md](battery.md). Off unless set |
 | Connect directly only to peers with enough traffic | Battery, same. Off unless set |
 | Upgrade busy peers of kernel WireGuard without relayed keepalives | Two Linux machines stayed on the relay, see [past_bugs](past_bugs/linux-pairs-stay-relayed.md) |
-| Keep private and preshared keys out of the log | Release builds wrote them at debug level too |
+| Keep private and preshared keys out of the log | Written at debug level: to WireGuard in every build, from it in debug builds. `Hidden` still shows names and addresses in debug builds |
 | Tell the bytes exchanged with each peer | For the hub's web page, see [hub.md](hub.md#traffic-and-paths). Only adds `Device::peer_traffic` |
 | Send all STUN requests through WireGuard | See [stun.md](stun.md). Off unless `stun_ping_port` is set |
 
