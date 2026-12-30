@@ -10,6 +10,7 @@ first when something looks familiar: the same cause often shows up in another pl
 | [linux-pairs-stay-relayed.md](linux-pairs-stay-relayed.md) | Two Linux machines stay on the relay, however much they talk |
 | [idle-pairs-shown-as-relayed.md](idle-pairs-shown-as-relayed.md) | An E2E test waits in vain for quiet pairs to become idle, they stay "relay" |
 | [old-ping-answers.md](old-ping-answers.md) | No connection for over a minute right after a switch to a direct path |
+| [unreachable-addresses.md](unreachable-addresses.md) | A direct path works in only one direction for some seconds. The node has addresses in several networks |
 | [hub-without-web-page.md](hub-without-web-page.md) | The hub was deployed without its web page, though the build succeeded |
 | [nested-log-lines.md](nested-log-lines.md) | E2E tests fail one after another, "meshyd isn't running" |
 | [moved-networks.md](moved-networks.md) | A device lost all connections when a network got another gateway, "Failed to execute" |

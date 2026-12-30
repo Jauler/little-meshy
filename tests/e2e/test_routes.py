@@ -1,6 +1,7 @@
 """Networks behind nodes: two homes that both use 192.168.50.0/24, each with a printer that
 knows nothing about the mesh and has no way out."""
 
+import re
 import time
 
 import pytest
@@ -261,6 +262,26 @@ def test_a_gateway_recovers(routes, homes, mesh, hub):
     assert forwarding(kernel1) == set()
     kernel1.start()
     wait_until(lambda: asks(kernel2), 60, "it works again")
+
+
+def test_gateways_are_only_reached_where_they_can_be(homes, mesh):
+    """They have addresses in a home as well, which the others have no way to. See
+    doc/past_bugs/unreachable-addresses.md"""
+    kernel1, kernel2, neptun1, neptun2 = mesh
+    gateways, others = (kernel1, neptun1), (kernel2, neptun2)
+    before = {node: len(node.log()) for node in others}
+    for gateway in one_by_one(gateways):
+        gateway.stop()
+        gateway.start()
+    # Not the state from before the restart, which the others notice late
+    new = lambda node: node.log()[before[node]:]
+    paths = lambda node, gateway: set(re.findall(
+        rf"connection changed peer={gateway} link=direct endpoint=Some\((.*):", new(node)))
+    pairs = [(node, gateway) for node in others for gateway in gateways]
+    wait_until(lambda: all(paths(*pair) for pair in pairs), 60, "all are direct again")
+    wait_until(lambda: all(node.link(g) == "direct" for node, g in pairs), 60, "they stay direct")
+    found = {f"{node} to {gateway}": paths(node, gateway) for node, gateway in pairs}
+    assert all(ip.startswith("10.77.") for ips in found.values() for ip in ips), found
 
 
 def test_a_network_the_gateway_does_not_know_is_told(routes, mesh, hub):

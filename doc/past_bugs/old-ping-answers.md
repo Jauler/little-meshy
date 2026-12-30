@@ -53,4 +53,5 @@ really came through the other VPN at that moment. Its address suggested both.
 
 - A socket that nobody reads is a queue of old news. Whoever pauses reading has to deal with that.
 - The other node's address and ours are checked together only if the ping came from ours. libtelio
-  skips that when the pong comes from a "local" socket. That made it worse here, and is in `bugs.txt`.
+  skipped that when the pong came from a "local" socket. That made it worse here, and was fixed later, see
+  [unreachable-addresses.md](unreachable-addresses.md).
