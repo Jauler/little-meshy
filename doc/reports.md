@@ -79,7 +79,7 @@ above.
   stricter filter also counted for the other one (seen).
 - **A line that logs another one while its text is made** got through every filter, and
   a harmless detail was reported as an error (seen, libtelio's `cross_ping_check` does it).
-  `LogFilter` asks again, so use it for every layer with a filter of its own.
+  `LogFilter::around` asks again, so use it for every layer with a filter of its own.
 - Two `fmt` layers share the text of fields unless their formatters have different types, and
   then colors end up in the file.
 - The Kotlin code logs to Android's log only, so its lines aren't in reports.

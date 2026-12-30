@@ -5,10 +5,10 @@ use tracing::span::{Attributes, Id, Record};
 use tracing::subscriber::Interest;
 use tracing::{Event, Metadata, Subscriber};
 use tracing_subscriber::layer::{Context, Filter};
-use tracing_subscriber::EnvFilter;
+use tracing_subscriber::registry::LookupSpan;
+use tracing_subscriber::{EnvFilter, Layer};
 
-/// Asks the filter again once the text of a line is made. If making it logs another line, the
-/// answers for the first one are lost, and it would get through every filter.
+/// What a log wants. Use it with [`around`](LogFilter::around), not with `with_filter`.
 ///
 /// Clones share the filter, so it can be replaced while it's in use.
 #[derive(Clone)]
@@ -17,6 +17,17 @@ pub struct LogFilter(Arc<RwLock<EnvFilter>>);
 impl LogFilter {
     pub fn new(filter: EnvFilter) -> Self {
         Self(Arc::new(RwLock::new(filter)))
+    }
+
+    /// Asks the filter again once the text of a line is made, as `tracing` remembers the answers
+    /// per thread. If making the text logs another line, or waits and goes on in another thread,
+    /// they are lost, and the line would get through every filter.
+    pub fn around<S>(self, layer: impl Layer<S>) -> impl Layer<S>
+    where
+        S: Subscriber + for<'a> LookupSpan<'a>,
+    {
+        let filter = self.clone();
+        Checked { layer, filter }.with_filter(self)
     }
 
     pub fn replace(&self, filter: EnvFilter) {
@@ -30,11 +41,40 @@ impl LogFilter {
     }
 }
 
-impl<S: Subscriber> Filter<S> for LogFilter {
-    fn event_enabled(&self, event: &Event<'_>, context: &Context<'_, S>) -> bool {
-        Filter::<S>::enabled(&*self.get(), event.metadata(), context)
+/// Asks again in `on_event`. `Filter::event_enabled` is made for that, but says no with the
+/// remembered answers, and debug builds panic when those are lost. See
+/// doc/past_bugs/nested-log-lines.md
+struct Checked<L> {
+    layer: L,
+    filter: LogFilter,
+}
+
+impl<S: Subscriber, L: Layer<S>> Layer<S> for Checked<L> {
+    fn on_event(&self, event: &Event<'_>, context: Context<'_, S>) {
+        if Filter::<S>::enabled(&*self.filter.get(), event.metadata(), &context) {
+            self.layer.on_event(event, context);
+        }
     }
 
+    // The rest that our logs use is only passed on
+    fn on_new_span(&self, attributes: &Attributes<'_>, id: &Id, context: Context<'_, S>) {
+        self.layer.on_new_span(attributes, id, context);
+    }
+    fn on_record(&self, id: &Id, values: &Record<'_>, context: Context<'_, S>) {
+        self.layer.on_record(id, values, context);
+    }
+    fn on_enter(&self, id: &Id, context: Context<'_, S>) {
+        self.layer.on_enter(id, context);
+    }
+    fn on_exit(&self, id: &Id, context: Context<'_, S>) {
+        self.layer.on_exit(id, context);
+    }
+    fn on_close(&self, id: Id, context: Context<'_, S>) {
+        self.layer.on_close(id, context);
+    }
+}
+
+impl<S: Subscriber> Filter<S> for LogFilter {
     /// Never "always". Such lines skip the filters, which confuses tracing when making the text
     /// of another line logs one of them. See doc/past_bugs/nested-log-lines.md
     fn callsite_enabled(&self, data: &'static Metadata<'static>) -> Interest {
@@ -71,9 +111,12 @@ impl<S: Subscriber> Filter<S> for LogFilter {
 
 #[cfg(test)]
 mod tests {
+    use std::future::Future;
     use std::io;
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Mutex, MutexGuard};
+    use std::task::{self, Waker};
 
+    use tracing::dispatcher::{with_default, Dispatch};
     use tracing::{debug, debug_span, info};
     use tracing_subscriber::prelude::*;
 
@@ -81,6 +124,12 @@ mod tests {
 
     #[derive(Clone, Default)]
     struct Lines(Arc<Mutex<Vec<u8>>>);
+
+    impl Lines {
+        fn text(&self) -> String {
+            String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+        }
+    }
 
     impl io::Write for Lines {
         fn write(&mut self, text: &[u8]) -> io::Result<usize> {
@@ -92,28 +141,22 @@ mod tests {
         }
     }
 
+    /// While one thread meets a line of code for the first time, tracing lets others pass it
+    /// before their filter knows about it
+    fn one_by_one() -> MutexGuard<'static, ()> {
+        static ONE_BY_ONE: Mutex<()> = Mutex::new(());
+        ONE_BY_ONE.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn logged(filter: &str) -> String {
         let filter = LogFilter::new(EnvFilter::new(filter));
         logged_by(&filter, || ())
     }
 
     fn logged_by(filter: &LogFilter, then: impl Fn()) -> String {
-        // While one thread meets a line of code for the first time, tracing lets others pass it
-        // before their filter knows about it
-        static ONE_BY_ONE: Mutex<()> = Mutex::new(());
-        let _guard = ONE_BY_ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = one_by_one();
         let lines = Lines::default();
-        let writer = lines.clone();
-        let layer = tracing_subscriber::fmt::layer()
-            .with_ansi(false)
-            .with_writer(move || writer.clone())
-            .with_filter(filter.clone());
-        // The other layer wants everything, so lines aren't dropped early
-        let all = tracing_subscriber::fmt::layer()
-            .with_writer(io::sink)
-            .with_filter(LogFilter::new(EnvFilter::new("debug")));
-        let log = tracing_subscriber::registry().with(vec![layer.boxed(), all.boxed()]);
-        tracing::subscriber::with_default(log, || {
+        with_default(&log_to(&lines, filter), || {
             let nested = || {
                 debug!("inside");
                 5
@@ -123,8 +166,22 @@ mod tests {
             debug_span!("work").in_scope(|| debug!("at work {}", nested()));
             then();
         });
-        let text = lines.0.lock().unwrap().clone();
-        String::from_utf8(text).unwrap()
+        lines.text()
+    }
+
+    fn log_to(lines: &Lines, filter: &LogFilter) -> Dispatch {
+        let writer = lines.clone();
+        let layer = tracing_subscriber::fmt::layer()
+            .with_ansi(false)
+            .with_writer(move || writer.clone());
+        // The other layer wants everything, so lines aren't dropped early
+        let all = tracing_subscriber::fmt::layer().with_writer(io::sink);
+        let everything = LogFilter::new(EnvFilter::new("debug"));
+        let layers = vec![
+            filter.clone().around(layer).boxed(),
+            everything.around(all).boxed(),
+        ];
+        tracing_subscriber::registry().with(layers).into()
     }
 
     #[test]
@@ -172,5 +229,32 @@ mod tests {
         assert!(text.contains("at work 5"), "{text}");
         assert!(!text.contains("detail"), "{text}");
         assert!(!text.contains("news"), "{text}");
+    }
+
+    #[test]
+    fn a_line_can_wait_and_go_on_in_another_thread() {
+        let _guard = one_by_one();
+        let lines = Lines::default();
+        let log = log_to(&lines, &LogFilter::new(EnvFilter::new("info")));
+        let mut line = Box::pin(async {
+            let later = || async {
+                tokio::task::yield_now().await;
+                5
+            };
+            debug!("detail {}", later().await);
+            info!("news {}", later().await);
+        });
+        let mut go_on = || {
+            with_default(&log, || {
+                let mut context = task::Context::from_waker(Waker::noop());
+                line.as_mut().poll(&mut context).is_ready()
+            })
+        };
+        assert!(!go_on());
+        std::thread::scope(|s| assert!(!s.spawn(&mut go_on).join().unwrap()));
+        std::thread::scope(|s| assert!(s.spawn(&mut go_on).join().unwrap()));
+        let text = lines.text();
+        assert!(text.contains("news 5"), "{text}");
+        assert!(!text.contains("detail"), "{text}");
     }
 }

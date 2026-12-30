@@ -131,10 +131,10 @@ impl Reports {
         let history = tracing_subscriber::fmt::layer()
             .with_ansi(false)
             .fmt_fields(Fields(DefaultFields::new()))
-            .with_writer(HistoryWriter(self.clone()))
-            .with_filter(self.0.filter.clone());
+            .with_writer(HistoryWriter(self.clone()));
+        let history = self.0.filter.clone().around(history);
         let errors = Errors(self.0.errors.clone());
-        let errors = errors.with_filter(LogFilter::new(EnvFilter::new(ERRORS)));
+        let errors = LogFilter::new(EnvFilter::new(ERRORS)).around(errors);
         vec![history.boxed(), errors.boxed()]
     }
 
@@ -472,8 +472,9 @@ impl Visit for Text {
 pub fn log_panics() {
     let usual = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic| {
-        error!("{panic}");
+        // First, in case that the log is what failed
         usual(panic);
+        error!("{panic}");
     }));
 }
 
