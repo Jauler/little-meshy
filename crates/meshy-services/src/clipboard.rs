@@ -33,8 +33,8 @@ use talk::Connection;
 
 pub const NAME: ServiceName = ServiceName::fixed("clipboard");
 
-/// In bytes. Android 11 refuses 1 MiB, with everything around the text.
-pub const MAX_TEXT: usize = 1_000_000;
+/// In bytes. Android refuses to pass on 1 MiB, and up to version 10 each letter takes two bytes.
+pub const MAX_TEXT: usize = 500_000;
 
 /// How long to wait for more devices after the first one
 const EXTRA: Duration = Duration::from_secs(2);

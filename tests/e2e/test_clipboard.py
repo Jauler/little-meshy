@@ -125,7 +125,7 @@ def test_only_text_is_sent(desktops, mesh):
     first.node.run(f"head -c 1500000 /dev/zero | tr '\\0' a | "
                    f"runuser -u kai -- {ENV} wl-copy > /dev/null 2>&1")
     refused = first.run("meshy copy", check=False)
-    assert refused.returncode == 1 and "longer than 1000 KB" in refused.stderr
+    assert refused.returncode == 1 and "longer than 500 KB" in refused.stderr
     assert len(first.paste()) == 1500000
     assert paste(mesh[2]) == "text"
 

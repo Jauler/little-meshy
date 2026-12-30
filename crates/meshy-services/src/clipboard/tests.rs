@@ -199,7 +199,7 @@ async fn texts_have_a_limit() {
     assert_eq!(three.has().unwrap(), longest);
     assert_eq!(check(&longest), Ok(()));
     let problem = check(&(longest + "a")).unwrap_err();
-    assert_eq!(problem, "it's longer than 1000 KB");
+    assert_eq!(problem, "it's longer than 500 KB");
     assert!(check("").is_err());
 }
 

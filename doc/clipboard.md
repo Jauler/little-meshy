@@ -1,8 +1,10 @@
 # Shared clipboard
 
 Status: works between Linux devices and Android, in the E2E tests with sway and an emulated phone.
-Not tested: KDE, and a real phone in a real network. On a tablet with Android 11 the menu entries,
-the tile and the notices were tried, but without a connection.
+Tried by hand on 2026-12-30 with a OnePlus 5 (Android 10) in the same Wi-Fi: both directions, the
+tile, the notices, the screen off, and a copy missed while locked that came after unlocking.
+Not tested: KDE, the tile on Android 14 and later, which needs a different call, and a night on
+battery.
 
 | Part | Where | What it does |
 |---|---|---|
@@ -35,7 +37,9 @@ Made with the project owner in December 2026, unless something else is said.
   clocks don't have to agree. The time on the way makes it look younger, usually by less than a
   second.
 - **Nothing is stored,** and nothing of it is in logs, only its size.
-- **At most 1,000,000 bytes.** Android 11 refused 1 MiB and took 1,030,000 (tested on a tablet).
+- **At most 500,000 bytes.** Android passes at most 1 MiB between apps, and up to version 10 each
+  letter takes two bytes there. Tried on a phone with Android 10: 510,000 letters worked and 530,000
+  didn't. A tablet with Android 11 took 1,030,000. The sender can't know which one it is.
 
 ## How it behaves
 
@@ -62,14 +66,16 @@ Made with the project owner in December 2026, unless something else is said.
 - **A tile in the Quick Settings gets the newest copy,** for phones that don't receive by themselves.
   It opens an activity without a screen, because only that closes the panel, which would hide
   the notice.
-- **In deep sleep Android blocks the app's network,** so copies are missed. When the phone is
-  unlocked, it asks the others once. That's a small request to each Linux device.
+- **Copies can be missed while the phone sleeps,** as Android can block the app's network then
+  (see [battery.md](battery.md)). When the phone is unlocked, it asks the others once. That's a
+  small request to each Linux device. Android 10 didn't block it in forced deep sleep, because the
+  VPN is a foreground service: copies arrived within 2 s (tried on a phone, on USB power).
 - **After unlocking, only what was copied since the screen went off counts.** The app can't see when
   the user copies something on the phone itself, but that only happens while the screen is on.
   So nothing they copied by hand is replaced by something older.
 - **Any app on the phone can open "Send to my devices"** with a text of its own, as with every entry in
   the share menu, and so put something on the other clipboards. Accepted, as it can't read
-  anything, and the user sees the notice. (Proposed, not confirmed by the project owner.)
+  anything, and the user sees the notice.
 
 ## Pitfalls
 
