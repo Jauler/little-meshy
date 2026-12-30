@@ -14,6 +14,7 @@ use meshy_core::control::Reported;
 use meshy_core::engine::Handle;
 use meshy_core::manager::Manager;
 use meshy_core::reports::{utc, Flap, Flaps, Header, Limits, Reason};
+use meshy_core::settings::LogLevel;
 use meshy_core::status::Status;
 use meshy_core::Cause;
 use meshy_services::logs::{self, MAX_REPORT};
@@ -30,11 +31,13 @@ use tracing_subscriber::layer::{Context, Layer};
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::EnvFilter;
 
+use crate::filter::LogFilter;
 use crate::history::{list, now, History};
 use crate::FileError;
 
-/// What the history has. neptun would write a line for each packet.
-const HISTORY: &str = "debug,neptun=info";
+/// What the history has at debug level. neptun would write a line for each packet. The others
+/// write down all that the kernel says, each second, which was 70 to 90% of the history.
+const DETAILED: &str = "debug,neptun=info,neli=info,telio_wg::wg=info,telio_network_monitors=info";
 /// What causes a report. neptun also calls it an error when somebody sends it a wrong packet,
 /// such as one of a session from before a restart.
 const ERRORS: &str = "error,neptun=off";
@@ -56,6 +59,9 @@ pub struct Reports(Arc<Inner>);
 struct Inner {
     folder: PathBuf,
     history: History,
+    /// What goes into the history
+    filter: LogFilter,
+    level: Mutex<LogLevel>,
     /// Tells what only this platform knows
     system: Box<dyn Fn() -> Value + Send + Sync>,
     /// Held while the file with the limits is in use
@@ -85,6 +91,8 @@ impl Reports {
         let reports = Self(Arc::new(Inner {
             history: History::new(folder.clone()),
             folder,
+            filter: LogFilter::new(history_filter(LogLevel::default())),
+            level: Mutex::default(),
             system: Box::new(system),
             limits: Mutex::default(),
             errors,
@@ -99,6 +107,17 @@ impl Reports {
         reports
     }
 
+    /// How detailed the history is from now on. What it has already stays.
+    pub fn set_level(&self, level: LogLevel) {
+        let mut current = self.0.level.lock().unwrap_or_else(PoisonError::into_inner);
+        if *current == level {
+            return;
+        }
+        info!(from = ?*current, to = ?level, "changing the level of the log for reports");
+        *current = level;
+        self.0.filter.replace(history_filter(level));
+    }
+
     /// Writes the history, and makes a report when there is an error. For all of the program's
     /// log, whatever the normal one shows.
     pub fn layer<S>(&self) -> impl Layer<S>
@@ -110,8 +129,9 @@ impl Reports {
             .with_ansi(false)
             .fmt_fields(Fields(DefaultFields::new()))
             .with_writer(HistoryWriter(self.clone()))
-            .with_filter(EnvFilter::new(HISTORY));
-        let errors = Errors(self.0.errors.clone()).with_filter(EnvFilter::new(ERRORS));
+            .with_filter(self.0.filter.clone());
+        let errors = Errors(self.0.errors.clone());
+        let errors = errors.with_filter(LogFilter::new(EnvFilter::new(ERRORS)));
         vec![history.boxed(), errors.boxed()]
     }
 
@@ -404,6 +424,14 @@ impl<'w> FormatFields<'w> for Fields {
     }
 }
 
+fn history_filter(level: LogLevel) -> EnvFilter {
+    EnvFilter::new(match level {
+        LogLevel::Debug => DETAILED,
+        LogLevel::Info => "info",
+        LogLevel::Warn => "warn",
+    })
+}
+
 struct Errors(mpsc::Sender<Reason>);
 
 impl<S: Subscriber> Layer<S> for Errors {
@@ -499,6 +527,37 @@ mod tests {
     }
 
     #[test]
+    fn the_history_follows_its_level() {
+        let folder = Folder::new("level");
+        let reports = reports(&folder);
+        let log = tracing_subscriber::registry().with(reports.layer());
+        tracing::subscriber::with_default(log, || {
+            let lines = |at: &str| {
+                debug!("a detail at {at}");
+                info!("news at {at}");
+                warn!("trouble at {at}");
+            };
+            for (level, at) in [
+                (LogLevel::Info, "info"),
+                (LogLevel::Warn, "warn"),
+                (LogLevel::Debug, "debug"),
+            ] {
+                reports.set_level(level);
+                // Asking for the same again changes nothing
+                reports.set_level(level);
+                lines(at);
+            }
+        });
+        reports.keep(String::new()).unwrap();
+        let log = &waiting(&reports)[0];
+        let has = |text: &str| log.contains(text);
+        assert!(!has("a detail at info") && has("news at info"), "{log}");
+        assert!(!has("news at warn") && has("trouble at warn"), "{log}");
+        assert!(has("a detail at debug"), "{log}");
+        assert_eq!(log.matches("changing the level").count(), 2, "{log}");
+    }
+
+    #[test]
     fn a_crash_is_reported_once() {
         let folder = Folder::new("crash");
         for _ in 0..3 {
@@ -519,6 +578,12 @@ mod tests {
         tracing::subscriber::with_default(log, || {
             for _ in 0..2 {
                 tracing::error!(target: "neptun::device", "a wrong packet");
+                // While its text is made, another line is logged. libtelio has some of those.
+                let nested = || {
+                    debug!("inside");
+                    5
+                };
+                debug!("only a detail {}", nested());
                 tracing::error!(code = 7, "it broke");
             }
         });

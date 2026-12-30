@@ -1,7 +1,7 @@
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { memberPath, message, request } from "./api";
 import { sentence } from "./text";
-import type { Checked, Draft, MemberInfo, Provider, Settings } from "./types";
+import type { Checked, Draft, LogLevel, MemberInfo, Provider, Settings } from "./types";
 
 type Key = keyof Settings;
 type Values = Partial<Settings>;
@@ -17,6 +17,11 @@ const PROVIDERS: [Provider, string][] = [
   ["local", "Local network"],
   ["stun", "STUN"],
   ["upnp", "UPnP"],
+];
+const LOG_LEVELS: [LogLevel, string][] = [
+  ["debug", "Debug"],
+  ["info", "Info"],
+  ["warn", "Warnings"],
 ];
 const CHECK_AFTER_MS = 250;
 
@@ -260,6 +265,22 @@ export function SettingsForm({ all, member, members, refresh }: Props) {
             value={values.poll_minutes}
             options={minutes([1, 5, 15, 30], values.poll_minutes)}
             pick={(v) => set("poll_minutes", v)}
+          />,
+        )}
+      </section>
+
+      <section className="panel group">
+        <h2>Log for reports</h2>
+        {row(
+          "log_level",
+          "How much it writes down",
+          "The last 2 hours are kept on the device and sent with a report of a problem. Debug explains the most, but writes several MB per hour, which wears out SD cards. Devices up to version 0.3.0 always use debug.",
+          "",
+          <Choice
+            label="How much it writes down"
+            value={values.log_level}
+            options={LOG_LEVELS}
+            pick={(v) => set("log_level", v)}
           />,
         )}
       </section>

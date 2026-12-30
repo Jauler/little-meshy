@@ -6,7 +6,7 @@ network, where the cause can be found later. Decided with the project owner in D
 | Part | Where | What it does |
 |---|---|---|
 | Rules | `reports.rs` in `meshy-core` | What causes a report, how often, and what it says |
-| History | `history.rs` in `meshy-client` | The debug log of the last 2 hours |
+| History | `history.rs` in `meshy-client` | The log of the last 2 hours, at debug level by default |
 | Reports | `reports.rs` in `meshy-client` | Saves them, and sends them as soon as possible |
 | Collector | `logs.rs` in `meshy-services` | The [service](services.md) "logs", and how to send to it |
 | Per platform | `crash.rs`, `system.rs` in `meshyd`, `Logs.kt` in the app | Notices crashes, describes the device |
@@ -33,8 +33,16 @@ Automatic ones: one in 6 hours for the same cause and peer, 6 a day. That's kept
 - **Each device decides alone, and sends only its own logs.** The hub isn't involved, apart from
   what it does for every service. Both ends of a flapping pair notice it, so both report it.
 - **A log of its own at debug level,** next to the normal one, which stays at `info`: in 2 hours
-  that only had 50 KB on a quiet server, too little to explain anything. The debug log had
-  1.7 MB in an hour, 66 KB compressed.
+  that only had 50 KB on a quiet server, too little to explain anything.
+- **Without what only repeats the kernel's messages** (`DETAILED` in `reports.rs`). On three real
+  devices with some traffic, 2 hours would have been 140 to 220 MB, so the 20 MB only held about
+  15 minutes. Without them it's 18 to 60 MB: enough for 2 hours on a quiet device, and for
+  about 40 minutes while many paths change. Calculated from logs of 10 minutes.
+- **The admin chooses the level on the hub's page** (`log_level` in the settings, for all or for one
+  device), such as `info` for a device with an SD card. `debug` is the default, as problems can't
+  be reproduced later. It's only about this history: the normal log has its own filter, and
+  `error` lines cause reports at every level. Devices follow it without a new tunnel. A start is
+  at `debug` until the saved network is read, and what was written before a change stays.
 - **A report is saved at once, then sent.** Connections are often what's broken, and by the time
   they work, the history has moved on. Waiting reports may take 1 GB, then the oldest go.
 - **Phones send right away,** also over mobile data, as reports are small.
@@ -69,6 +77,9 @@ above.
   history that can't be written is silent, and `meshy report` then tells the reason.
 - Two layers of `tracing` with a filter each have to be given as a list. With `and_then`, the
   stricter filter also counted for the other one (seen).
+- **A line that logs another one while its text is made** got through every filter, and
+  a harmless detail was reported as an error (seen, libtelio's `cross_ping_check` does it).
+  `LogFilter` asks again, so use it for every layer with a filter of its own.
 - Two `fmt` layers share the text of fields unless their formatters have different types, and
   then colors end up in the file.
 - The Kotlin code logs to Android's log only, so its lines aren't in reports.

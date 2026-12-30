@@ -866,13 +866,14 @@ fn the_web_page_knows_the_current_types() {
     use crate::links::PeerLink;
     use crate::store::{DeviceTraffic, Paths};
     use meshy_core::services::{Choice, Kind, ServiceOption};
-    use meshy_core::settings::Provider;
+    use meshy_core::settings::{LogLevel, Provider};
     use meshy_core::traffic::Bytes;
     use ts_rs::{Config, TS};
     let config = Config::default();
     let types = [
         Direct::decl(&config),
         Provider::decl(&config),
+        LogLevel::decl(&config),
         Settings::decl(&config),
         Link::decl(&config),
         Bytes::decl(&config),

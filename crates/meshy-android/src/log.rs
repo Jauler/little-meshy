@@ -2,7 +2,7 @@
 
 use std::io::{self, Write};
 
-use meshy_client::Reports;
+use meshy_client::{LogFilter, Reports};
 use tracing::Level;
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::prelude::*;
@@ -19,7 +19,7 @@ pub fn start(filter: &str, reports: &Reports) {
         .without_time()
         .with_level(false)
         .with_writer(Logcat)
-        .with_filter(filter);
+        .with_filter(LogFilter::new(filter));
     let history = reports.layer();
     // Fails if it was started before, which is fine
     let _ = tracing_subscriber::registry()
