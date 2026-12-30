@@ -16,7 +16,7 @@ def assert_all_ping(nodes):
     assert not failed
 
 
-def test_all_nodes_reach_each_other_directly(mesh):
+def test_all_nodes_reach_each_other_directly(mesh, hub):
     wait_until(lambda: all_linked(mesh, "direct"), 30, "all nodes are connected directly")
     assert_all_ping(mesh)
     for node in mesh:
@@ -25,6 +25,8 @@ def test_all_nodes_reach_each_other_directly(mesh):
         assert status["problems"] == []
         wanted = "kernel WireGuard" if node.name.startswith("kernel") else "neptun"
         assert status["tunnel"] == wanted
+        version = node.run("meshy --version").stdout.split()[-1]
+        assert hub.member(node)["version"] == version
 
 
 def assert_traffic_is_reported(hub, pair, path):

@@ -15,7 +15,7 @@ use axum::extract::rejection::JsonRejection;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, Query, Request, State};
 use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
-use axum::http::header::{CONNECTION, LOCATION, UPGRADE, WWW_AUTHENTICATE};
+use axum::http::header::{CONNECTION, LOCATION, UPGRADE, USER_AGENT, WWW_AUTHENTICATE};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
@@ -58,6 +58,8 @@ pub struct Hub {
     pub reports: Mutex<HashMap<PublicKey, Report>>,
     /// How members reached the others when they last said so. Not saved either.
     pub links: Mutex<HashMap<PublicKey, Reported>>,
+    /// Which version of little-meshy members use. Not saved either.
+    pub versions: Mutex<HashMap<PublicKey, String>>,
     /// Someone joined or left
     pub members_changed: Notify,
     pub now: fn() -> Time,
@@ -80,11 +82,16 @@ impl Hub {
         self.links.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn versions(&self) -> MutexGuard<'_, HashMap<PublicKey, String>> {
+        self.versions.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Everything that has to happen besides taking it off the list
     fn forget(&self, key: &PublicKey) {
         self.relay.disconnect(key);
         self.reports().remove(key);
         self.links().remove(key);
+        self.versions().remove(key);
         self.members_changed.notify_one();
     }
 
@@ -134,6 +141,8 @@ pub struct MemberInfo {
     /// `None` if it didn't ask for anything since the hub started
     #[cfg_attr(test, ts(type = "number | null"))]
     pub last_seen: Option<Time>,
+    /// `None` if it didn't ask for anything since the hub started
+    pub version: Option<String>,
     /// Connected to the relay at this moment
     pub on_relay: bool,
     #[cfg_attr(test, ts(type = "Partial<Settings>"))]
@@ -281,8 +290,19 @@ impl FromRequestParts<Arc<Hub>> for Caller {
             return Err(Failure::unauthorized());
         }
         store.seen(key, (hub.now)());
+        if let Some(version) = version(&parts.headers) {
+            hub.versions().insert(key, version.into());
+        }
         Ok(Self(key))
     }
+}
+
+/// From a header like `User-Agent: meshy/1.2.3`
+fn version(headers: &HeaderMap) -> Option<&str> {
+    let agent = headers.get(USER_AGENT)?.to_str().ok()?;
+    let version = agent.strip_prefix("meshy/")?.split(' ').next()?;
+    let fits = |c: char| c.is_ascii_alphanumeric() || ".+-".contains(c);
+    ((1..=40).contains(&version.len()) && version.chars().all(fits)).then_some(version)
 }
 
 fn read<T>(body: Result<Json<T>, JsonRejection>) -> Result<T, Failure> {
@@ -572,7 +592,7 @@ async fn check_settings(
 
 async fn list_members(State(hub): Shared) -> Result<Json<Vec<MemberInfo>>, Failure> {
     let store = hub.store();
-    let (reports, links) = (hub.reports(), hub.links());
+    let (reports, links, versions) = (hub.reports(), hub.links(), hub.versions());
     let network = store.network(&hub.relay_address)?;
     let members = store.members()?.into_iter().map(|(member, last_seen)| {
         let mesh = network.mesh_for(&member.key);
@@ -585,6 +605,7 @@ async fn list_members(State(hub): Shared) -> Result<Json<Vec<MemberInfo>>, Failu
             key: member.key,
             joined_at: member.joined_at,
             last_seen,
+            version: versions.get(&member.key).cloned(),
             on_relay: hub.relay.is_connected(&member.key),
             overrides: member.overrides,
             direct: special.map(|p| (p.node.key, p.direct)).collect(),

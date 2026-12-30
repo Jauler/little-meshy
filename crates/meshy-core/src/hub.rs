@@ -9,7 +9,7 @@
 //! | `DELETE /v1/members/{key}` | | nothing |
 //!
 //! Anything that goes wrong is answered with a [`Problem`]. All requests except joining
-//! need an [`authorization`].
+//! need an [`authorization`]. Devices tell their version with `User-Agent: meshy/1.2.3`.
 
 use std::fmt;
 use std::str::FromStr;

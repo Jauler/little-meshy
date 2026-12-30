@@ -126,6 +126,7 @@ impl HttpHub {
         body: Option<&(impl Serialize + Sync)>,
     ) -> Result<Reply, HubError> {
         let host = self.url.authority().map_or("", |a| a.as_str());
+        // The hub shows the version on its page
         let agent = concat!("meshy/", env!("CARGO_PKG_VERSION"));
         let request = Request::builder().method(&method).uri(path);
         let mut request = request.header(HOST, host).header(USER_AGENT, agent);

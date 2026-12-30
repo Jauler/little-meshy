@@ -27,6 +27,9 @@ async fn answer(
     body: String,
 ) -> Response {
     let header = |name: &str| headers.get(name).map_or("", |h| h.to_str().unwrap());
+    // The hub shows it on its page
+    let agent = format!("meshy/{}", env!("CARGO_PKG_VERSION"));
+    assert_eq!(header("user-agent"), agent);
     let kind = header("authorization").split_whitespace().next();
     let line = format!(
         "{method} {uri} {} {}",

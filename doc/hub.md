@@ -75,6 +75,9 @@ is `member.rs` in core.
 
 - `Authorization: Bearer <public key>.<token>`. The token comes from the same shared value,
   so nothing has to be handed out or stored, but it can't be replaced without a new key.
+- **Devices tell their version in `User-Agent`**, `meshy/1.2.3`, with every request. They have
+  done so since the first version with a hub, so the page shows it without an update. It's only in
+  memory, like the time they were last seen. Builds between two releases have the same version.
 - **A key that isn't a member gets the same answer as a wrong token**, `401`, so nobody can
   find out who is a member.
 - **Members are addressed by key, not by name.** A name can be given to another device, and

@@ -90,6 +90,7 @@ impl TestHub {
             store: Mutex::new(Store::open(&folder.0.join("hub.db")).unwrap()),
             reports: Mutex::default(),
             links: Mutex::default(),
+            versions: Mutex::default(),
             members_changed: Notify::default(),
             now: || 1000,
             started_at: 500,
@@ -556,6 +557,47 @@ async fn a_choice_for_a_pair_reaches_both_devices() {
     set(phone, phone.public(), "always").await.failed(400);
     set(phone, laptop.public(), "often").await.failed(400);
     set(phone, [9; 32].into(), "always").await.failed(404);
+}
+
+#[tokio::test]
+async fn members_tell_their_version() {
+    let test = TestHub::new();
+    let phone = test.member("phone").await;
+    let auth = authorization(&phone, &test.hub.key.public()).unwrap();
+    let version = || async {
+        let list = test.admin(Method::GET, "/v1/members", None).await;
+        list.json::<Vec<MemberInfo>>()[0].version.clone()
+    };
+    let ask = |agent: &str| {
+        let router = devices(test.hub.clone());
+        let headers = [
+            ("authorization", auth.clone()),
+            ("user-agent", agent.into()),
+        ];
+        async move {
+            let headers = headers
+                .each_ref()
+                .map(|(name, value)| (*name, value.as_str()));
+            send(router, Method::GET, "/v1/network", &headers, None).await
+        }
+    };
+    assert_eq!(version().await, None);
+    let long = format!("meshy/{}", "1".repeat(41));
+    for (agent, expected) in [
+        ("curl/8.1", None),
+        ("meshy/", None),
+        ("meshy/<b>", None),
+        (&*long, None),
+        ("meshy/0.2.1", Some("0.2.1")),
+        ("meshy/0.3.0-rc.1+abc (Android)", Some("0.3.0-rc.1+abc")),
+        // Something else with the same key says nothing about the device
+        ("curl/8.1", Some("0.3.0-rc.1+abc")),
+    ] {
+        assert_eq!(ask(agent).await.status, 200, "{agent}");
+        assert_eq!(version().await.as_deref(), expected, "{agent}");
+    }
+    test.hub.forget(&phone.public());
+    assert_eq!(version().await, None);
 }
 
 #[tokio::test]

@@ -76,6 +76,10 @@ export function DevicePage({ member, data, tab, refresh }: Props) {
             <dd className="mono">{member.ip}</dd>
           </div>
           <div>
+            <dt>Version</dt>
+            <dd>{member.version ?? "Not known yet"}</dd>
+          </div>
+          <div>
             <dt>Joined</dt>
             <dd>{date(member.joined_at)}</dd>
           </div>

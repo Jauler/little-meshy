@@ -81,6 +81,9 @@ export function Overview({ data }: { data: Data }) {
                   Address
                 </th>
                 <th scope="col" className="wide">
+                  Version
+                </th>
+                <th scope="col" className="wide">
                   Settings
                 </th>
               </tr>
@@ -98,6 +101,7 @@ export function Overview({ data }: { data: Data }) {
                     <small>{seen(m, hub.now)}</small>
                   </td>
                   <td className="wide mono">{m.ip}</td>
+                  <td className="wide">{m.version ?? "Not known yet"}</td>
                   <td className="wide">{settingsState(m)}</td>
                 </tr>
               ))}

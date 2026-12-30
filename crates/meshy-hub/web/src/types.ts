@@ -60,6 +60,10 @@ export type MemberInfo = { name: string, ip: string, key: string, joined_at: num
  */
 last_seen: number | null, 
 /**
+ * `None` if it didn't ask for anything since the hub started
+ */
+version: string | null, 
+/**
  * Connected to the relay at this moment
  */
 on_relay: boolean, overrides: Partial<Settings>, 
