@@ -40,9 +40,23 @@ fun Shared.summary(): String = when {
     else -> "Sent to ${to.joinToString()}, but not to ${notTo.joinToString()}"
 }
 
-/** Does the work without a screen, and says how it went once that's known */
-private fun Activity.finishAndTell(work: () -> String) {
-    val app = applicationContext
+/** More than it takes when any other device is there */
+private const val PATIENCE_MS = 4_000L
+
+/**
+ * Does the work, says how it went, and closes the activity, which nobody can see. It has to stay
+ * until then: from Android 13 on, an app without permission for notifications can only show
+ * something like this while it's in front.
+ */
+private fun Activity.tellAndFinish(work: () -> String) {
+    val main = Handler(Looper.getMainLooper())
+    fun tell(text: String) {
+        Toast.makeText(applicationContext, text, Toast.LENGTH_LONG).show()
+        finish()
+    }
+    // It's in the way of whatever is behind it, so not for long
+    val goOn = Runnable { tell("Still waiting for your other devices") }
+    main.postDelayed(goOn, PATIENCE_MS)
     thread {
         val text = try {
             work()
@@ -50,9 +64,11 @@ private fun Activity.finishAndTell(work: () -> String) {
             Log.d(TAG, "the clipboard didn't work: ${e.reason}")
             e.reason.replaceFirstChar(Char::uppercase)
         }
-        Handler(Looper.getMainLooper()).post { Toast.makeText(app, text, Toast.LENGTH_LONG).show() }
+        main.post {
+            main.removeCallbacks(goOn)
+            tell(text)
+        }
     }
-    finish()
 }
 
 /** "Send to my devices", in the menu for selected text and in the share menu */
@@ -60,11 +76,13 @@ class SendActivity : Activity() {
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
         startLogs(this)
+        // Android made it again, such as when the phone was turned
+        if (saved != null) return finish()
         val text = when (intent.action) {
             Intent.ACTION_PROCESS_TEXT -> intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)
             else -> intent.getCharSequenceExtra(Intent.EXTRA_TEXT)
         }
-        finishAndTell {
+        tellAndFinish {
             if (text.isNullOrEmpty()) "There is no text in it"
             else MeshVpnService.share(text.toString()).summary()
         }
@@ -76,8 +94,9 @@ class FetchActivity : Activity() {
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
         startLogs(this)
+        if (saved != null) return finish()
         val app = applicationContext
-        finishAndTell {
+        tellAndFinish {
             val copied = MeshVpnService.newestCopy()
             if (copied != null) app.setClipboard(copied.text)
             if (copied == null) "Nothing was copied yet" else "Copied from ${copied.from}"
