@@ -10,13 +10,17 @@ def assert_reachable(phone, mesh):
         assert phone.pings(node), f"the phone doesn't reach {node}"
 
 
+def wait_until_direct(phone, mesh):
+    direct = lambda: all(phone.link(n) == "direct" == n.link(phone) for n in mesh)
+    wait_until(direct, 60, "the phone and all nodes report direct connections")
+
+
 def test_the_phone_and_all_nodes_reach_each_other(phone, mesh):
     assert_reachable(phone, mesh)
 
 
 def test_the_phone_connects_directly(phone, mesh):
-    direct = lambda: all(phone.link(n) == "direct" == n.link(phone) for n in mesh)
-    wait_until(direct, 60, "both sides report direct connections")
+    wait_until_direct(phone, mesh)
     assert_reachable(phone, mesh)
 
 
@@ -85,7 +89,7 @@ def test_the_phone_uses_settings_from_the_hub(phone, mesh, hub):
     assert_reachable(phone, mesh)
     hub.set_for(phone)
     phone.refresh()
-    wait_until(lambda: mesh[0].link(phone) == "direct", 60, "it connects directly again")
+    wait_until_direct(phone, mesh)
 
 
 def test_the_phone_treats_nodes_differently(phone, mesh, hub):
@@ -99,4 +103,4 @@ def test_the_phone_treats_nodes_differently(phone, mesh, hub):
     hub.direct("always", phone, mesh[0])
     for node in one_by_one((phone, mesh[0])):
         node.refresh()
-    wait_until(lambda: mesh[0].link(phone) == "direct", 60, "it connects directly again")
+    wait_until_direct(phone, mesh)
