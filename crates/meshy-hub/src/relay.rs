@@ -15,8 +15,8 @@ use crypto_box::SalsaBox;
 use meshy_core::keys::{PublicKey, SecretKey};
 use tokio::io::{split, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::io::{BufReader, BufWriter};
-use tokio::sync::{mpsc, oneshot};
-use tokio::time::{sleep, timeout};
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::{sleep, sleep_until, timeout, Instant};
 use tracing::{debug, trace};
 
 const MAGIC: &[u8] = "DERP🔑".as_bytes();
@@ -46,6 +46,8 @@ const BATCH: usize = 32;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// A member that takes nothing for this long is gone
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+/// For a phone that a ping has to wake up first
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Why a connection ended
 #[derive(Debug, thiserror::Error)]
@@ -58,6 +60,8 @@ pub enum End {
     Protocol(&'static str),
     #[error("{0} isn't a member")]
     NotMember(PublicKey),
+    #[error("it didn't answer a ping")]
+    Silent,
     #[error("the member was removed, or connected again")]
     Replaced,
 }
@@ -69,6 +73,14 @@ struct Client {
     dropped: u64,
     /// The connection ends when this goes away
     _open: oneshot::Sender<Infallible>,
+}
+
+/// What the relay knows about the other end of a connection
+#[derive(Clone, Copy)]
+struct Heard {
+    last: Instant,
+    /// It has sent a ping itself, so it answers them. Older devices don't.
+    pings: bool,
 }
 
 #[derive(Default)]
@@ -120,7 +132,7 @@ impl Relay {
 
     /// Serves one connection until it ends, and returns why it ended. It's an error if the
     /// client didn't get in. `keepalive` is how long to be silent before sending a sign of
-    /// life.
+    /// life, and how long the client may be silent before it has to show one.
     pub async fn serve<S: AsyncRead + AsyncWrite>(
         &self,
         stream: S,
@@ -135,7 +147,7 @@ impl Relay {
         let (key, cipher) = timeout(HANDSHAKE_TIMEOUT, handshake).await??;
 
         let (queue, mut packets) = mpsc::channel(QUEUE);
-        let (registration, closed) = self.register(key, queue);
+        let (registration, closed) = self.register(key, queue.clone());
         // Only now. If the member is removed in between, `disconnect` finds the connection.
         if !is_member(&key)? {
             return Err(End::NotMember(key));
@@ -144,8 +156,11 @@ impl Relay {
         write(&mut writer, &[message(SERVER_INFO, &[&info])]).await?;
         debug!(%key, id = registration.id, ?keepalive, "connected to the relay");
 
+        let last = Instant::now();
+        let (heard, hearing) = watch::channel(Heard { last, pings: false });
         let end = tokio::select! {
-            end = self.receive(&mut reader, key) => end,
+            end = self.receive(&mut reader, key, &heard) => end,
+            () = silence(hearing, &queue, keepalive) => End::Silent,
             end = send(&mut writer, &mut packets, keepalive) => end,
             _ = closed => End::Replaced,
         };
@@ -177,12 +192,21 @@ impl Relay {
     }
 
     /// Reads what a member sends, until something ends it
-    async fn receive<R: AsyncRead + Unpin>(&self, reader: &mut R, from: PublicKey) -> End {
+    async fn receive<R: AsyncRead + Unpin>(
+        &self,
+        reader: &mut R,
+        from: PublicKey,
+        heard: &watch::Sender<Heard>,
+    ) -> End {
         loop {
             let (kind, mut message) = match read(reader, MAX_MESSAGE).await {
                 Ok(message) => message,
                 Err(end) => return end,
             };
+            heard.send_modify(|h| {
+                h.last = Instant::now();
+                h.pings |= kind == PING;
+            });
             match kind {
                 SEND_PACKET => {
                     let Some(to) = message.get_mut(HEADER..HEADER + KEY) else {
@@ -259,6 +283,33 @@ fn seal(cipher: &SalsaBox, text: &[u8]) -> Result<Vec<u8>, End> {
     let sealed = cipher.encrypt(&nonce, text);
     let sealed = sealed.map_err(|_| End::Protocol("can't encrypt"))?;
     Ok([nonce.as_slice(), &sealed].concat())
+}
+
+/// Returns when a client is gone without having closed the connection. Silence alone doesn't
+/// show that, as phones sleep, so it's asked first. TCP can't tell either: behind nginx, our
+/// connection only goes that far.
+async fn silence(
+    mut hearing: watch::Receiver<Heard>,
+    queue: &mpsc::Sender<Vec<u8>>,
+    allowed: Duration,
+) {
+    loop {
+        let Heard { last, pings } = *hearing.borrow_and_update();
+        if last.elapsed() < allowed {
+            sleep_until(last + allowed).await;
+            continue;
+        }
+        if pings {
+            trace!("silent for a while, asking whether it's still there");
+            // When the queue is full, the packets in it show the same
+            let _ = queue.try_send(message(PING, &[&[0; 8]]));
+            if timeout(ANSWER_TIMEOUT, hearing.changed()).await.is_err() {
+                return;
+            }
+        } else {
+            let _ = hearing.changed().await;
+        }
+    }
 }
 
 /// Writes what the others sent to this member, until something ends it

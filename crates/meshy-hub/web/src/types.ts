@@ -20,7 +20,16 @@ keepalive_relayed_secs: number,
 /**
  * 0 turns it off
  */
-keepalive_stun_secs: number, relay_tcp_keepalive_secs: number, wireguard_poll_ms: number, multicast: boolean, 
+keepalive_stun_secs: number, 
+/**
+ * After how much silence the device asks the relay whether it's still there. 0 turns it
+ * off, and TCP keepalives on.
+ */
+relay_ping_secs: number, 
+/**
+ * Only used by devices that don't ping, which includes all up to version 0.3.0
+ */
+relay_tcp_keepalive_secs: number, wireguard_poll_ms: number, multicast: boolean, 
 /**
  * Any other features. They win over the ones above.
  */

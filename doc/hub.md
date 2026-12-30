@@ -246,6 +246,11 @@ How it works:
   the handshake a challenge: a recorded one can't be used again.
 - **The newest connection of a member wins.** After a change of networks, the old one is
   dead but looks alive.
+- **A silent device is asked before it's called offline.** After `derp_keepalive` without
+  anything from it, the relay pings it, and closes the connection when nothing comes within
+  60 s. Silence alone isn't enough: a sleeping phone is silent, but a packet wakes it up. TCP
+  can't tell, as our connection only goes to nginx. Devices up to version 0.3.0 don't answer
+  pings, so only those that have sent one themselves are asked.
 - **Packets for a slow member are dropped** once 128 are waiting, so it can't hold up
   others, and TCP inside the tunnel slows down as on any slow link.
 - **Not told to the sender:** that a receiver isn't connected. DERP has a message for it, but

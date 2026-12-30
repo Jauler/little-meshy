@@ -55,7 +55,7 @@ the others:
   "wireguard": {
     "persistent_keepalive": {"vpn": null, "proxying": null, "stun": null, "direct": 25}
   },
-  "derp": {"tcp_keepalive": 125, "derp_keepalive": 600, "enable_polling": false},
+  "derp": {"ping_interval": 125, "tcp_keepalive": 0, "derp_keepalive": 600, "enable_polling": false},
   "direct": {
     "endpoint_interval_secs": 120,
     "on_demand": {"upgrade_bytes_per_sec": 120, "idle_bytes_per_sec": 100, "idle_timeout_secs": 300}
@@ -70,7 +70,8 @@ the others:
 | `stun`, `vpn: null` | The same, for the STUN peer and VPN servers | Behind NAT, a VPN server can't send us anything new after a quiet period, until we send first |
 | `on_demand` | Only peers with traffic get a direct path, see [below](#direct-paths-on-demand) | Single small messages stay on the relay |
 | `direct: 25` | Only busy peers pay for it, so it can be short | A dead direct path is noticed after 75 s, three times the value |
-| `tcp_keepalive: 125` | See [below](#relay-tcp-keepalive) | An idle dead relay connection is noticed after about 2.5 minutes |
+| `ping_interval: 125` | See [below](#pings-to-the-relay) | An idle dead relay connection is noticed after 140 s, or soon after waking up |
+| `tcp_keepalive: 0` | The pings replace it, see [below](#relay-tcp-keepalive) | None |
 | `derp_keepalive: 600` | Asks the relay to send less often | [Our hub](hub.md) follows it, `derper` and Nord's don't |
 | `enable_polling: false` | It only turns off `proxying` keepalives, which are off already | None |
 | `endpoint_interval_secs: 120` | STUN polls this often while a connected peer is relayed | Finding a new endpoint can take longer. Above 120, starting meshnet fails (read in code) |
@@ -212,7 +213,37 @@ Tested in the lab, with 5 pings/s as the traffic:
 
 Not tested: real NATs, a real phone, and packet loss.
 
+## Pings to the relay
+
+Decision: the device pings the relay after receiving nothing for `ping_interval` seconds, and
+connects again when nothing comes within 15 s. Our patch, in `telio-relay/src/derp/ping.rs`.
+It replaces the TCP keepalive, whose timer in the kernel stands still while a phone sleeps.
+
+- **The device asks, not the relay**, because only the device can connect again, and because it
+  only asks while it's awake anyway. The relay would wake it.
+- **The silence is measured in real time, the 15 s only while awake.** So a ping is due within
+  5 s after waking up, but an answer that came during the sleep isn't too late.
+- **Anything received counts.** The hub drops packets when too many are waiting, answers too.
+- **One ping, not several.** They would wait behind each other in the same TCP connection.
+- **One ping right after connecting**, which tells the hub that this device answers pings.
+- **The pauses between attempts to connect count time asleep too**, and have a random part, so
+  that not all devices come at once after the hub was gone.
+- **It can't make things worse for a hub that is too slow to answer**: a device connects again at
+  most every 140 s.
+- **The price:** a ping is often due when a phone wakes up for something else, while the TCP timer
+  would have slept on. At most one per `ping_interval`, and it never wakes the phone. Not
+  measured on a phone yet.
+- Rejected: libtelio's `poll_keepalive`. Its timer sleeps as well, a missing answer has no
+  effect, and it needs a relay that knows the state of all peers.
+
+**The relay asks as well**, but only to know who is gone: when a device was silent for
+`derp_keepalive`, it gets a ping instead of just a message, so it's woken as often as before.
+See [hub.md](hub.md#the-relay).
+
 ## Relay TCP keepalive
+
+Only used when the pings above are off (`relay_ping_secs` = 0), and by devices up to version
+0.3.0. Never both off, or nobody would notice a dead connection.
 
 Decision: `derp.tcp_keepalive` sets our side of the connection as well as the value
 requested from the server. Upstream hardcodes our side to 25 s. Unset, it still is 25 s.
@@ -233,6 +264,7 @@ requested from the server. Upstream hardcodes our side to 25 s. Unset, it still 
   time with the modem on (calculated, not measured; the 16% above are with 600 s).
 - **It doesn't help during doze**: Android blocks the app's network then, and the timer
   probably stands still while the phone sleeps. It counts from when the phone is awake.
+- 0 turns it off on our side.
 - It has no effect with `poll_keepalive` when the relay supports it, because TCP
   keepalives are then off.
 

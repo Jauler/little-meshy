@@ -43,6 +43,10 @@ pub struct Settings {
     pub keepalive_relayed_secs: u32,
     /// 0 turns it off
     pub keepalive_stun_secs: u32,
+    /// After how much silence the device asks the relay whether it's still there. 0 turns it
+    /// off, and TCP keepalives on.
+    pub relay_ping_secs: u32,
+    /// Only used by devices that don't ping, which includes all up to version 0.3.0
     pub relay_tcp_keepalive_secs: u32,
     pub wireguard_poll_ms: u32,
     pub multicast: bool,
@@ -83,6 +87,7 @@ impl Default for Settings {
             keepalive_direct_secs: 25,
             keepalive_relayed_secs: 0,
             keepalive_stun_secs: 0,
+            relay_ping_secs: 125,
             relay_tcp_keepalive_secs: 125,
             wireguard_poll_ms: 1000,
             multicast: false,
@@ -141,6 +146,7 @@ impl Settings {
         check("keepalive_relayed_secs", relayed, 5, 3600, true);
         let stun = self.keepalive_stun_secs;
         check("keepalive_stun_secs", stun, 5, 3600, true);
+        check("relay_ping_secs", self.relay_ping_secs, 15, 3600, true);
         let tcp = self.relay_tcp_keepalive_secs;
         check("relay_tcp_keepalive_secs", tcp, 15, 3600, false);
         check(
@@ -177,6 +183,11 @@ impl Settings {
     /// isn't in here, as that comes with the [mesh](MeshPeer).
     pub fn features(&self) -> Value {
         let or_off = |seconds: u32| (seconds > 0).then_some(seconds);
+        // Not both, but always one, or nobody would notice a dead connection
+        let tcp_keepalive = match self.relay_ping_secs {
+            0 => self.relay_tcp_keepalive_secs,
+            _ => 0,
+        };
         let mut features = json!({
             // Its measurements ping peers. Has to be turned off explicitly.
             "nurse": null,
@@ -201,7 +212,8 @@ impl Settings {
             },
             "derp": {
                 "derp_keepalive": self.relay_wake_minutes.saturating_mul(60),
-                "tcp_keepalive": self.relay_tcp_keepalive_secs,
+                "ping_interval": or_off(self.relay_ping_secs),
+                "tcp_keepalive": tcp_keepalive,
                 "enable_polling": false,
                 // Android's own need Java code to set them up, and small Linux systems
                 // have none. Asking the hub also uses built-in ones.
@@ -247,7 +259,8 @@ mod tests {
                 "polling": {"wireguard_polling_period": 1000},
             },
             "derp": {
-                "tcp_keepalive": 125,
+                "ping_interval": 125,
+                "tcp_keepalive": 0,
                 "derp_keepalive": 600,
                 "enable_polling": false,
                 "use_built_in_root_certificates": true,
@@ -299,8 +312,20 @@ mod tests {
         let features = settings.features();
         assert_eq!(features["ipv6"], true);
         assert_eq!(features["derp"]["poll_keepalive"], true);
-        assert_eq!(features["derp"]["tcp_keepalive"], 125);
+        assert_eq!(features["derp"]["tcp_keepalive"], 0);
         assert_eq!(features["direct"], Value::Null);
+    }
+
+    #[test]
+    fn something_always_checks_the_relay_connection() {
+        let settings = Settings {
+            relay_ping_secs: 0,
+            ..Default::default()
+        };
+        assert!(settings.problems().is_empty());
+        let relay = &settings.features()["derp"];
+        assert_eq!(relay["ping_interval"], Value::Null);
+        assert_eq!(relay["tcp_keepalive"], 125);
     }
 
     #[test]
@@ -316,12 +341,13 @@ mod tests {
             keepalive_direct_secs: 0,
             keepalive_relayed_secs: 4,
             keepalive_stun_secs: 3601,
+            relay_ping_secs: 1,
             relay_tcp_keepalive_secs: 1,
             wireguard_poll_ms: 1,
             ..Default::default()
         };
         let problems = none.problems();
-        assert_eq!(problems.len(), 12);
+        assert_eq!(problems.len(), 13);
         assert_eq!(problems["poll_minutes"], "use a number from 1 to 60");
         assert!(problems["keepalive_relayed_secs"].ends_with("or turn it off"));
     }

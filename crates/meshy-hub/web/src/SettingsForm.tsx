@@ -356,9 +356,17 @@ export function SettingsForm({ all, member, members, refresh }: Props) {
               true,
             )}
             {number(
-              "relay_tcp_keepalive_secs",
+              "relay_ping_secs",
               "Check of the relay connection",
-              "An idle dead connection is noticed after about this long.",
+              "After this much silence it asks whether the relay is still there. It doesn’t wake phones.",
+              "derp.ping_interval",
+              "seconds",
+              true,
+            )}
+            {number(
+              "relay_tcp_keepalive_secs",
+              "The same with TCP",
+              "Only while the check above is off, and for devices up to version 0.3.0.",
               "derp.tcp_keepalive",
               "seconds",
             )}

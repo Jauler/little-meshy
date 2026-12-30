@@ -43,6 +43,7 @@ On the `meshy` branch. All could go upstream.
 | Keep packets until WireGuard's port is known | The first handshake after a start got lost, see [past_bugs](past_bugs/nodes-without-a-session.md) |
 | Take port 0 of kernel WireGuard as no port | Same |
 | Make client TCP keepalive to DERP configurable | Battery, see [battery.md](battery.md). Off unless set |
+| Ping the DERP server, and connect again without an answer | Phones noticed a dead relay connection late after sleeping, see [battery.md](battery.md#pings-to-the-relay). Off unless `ping_interval` is set. Also answers pings of the server, and makes the pauses between attempts suspend-aware and a bit random, always |
 | Connect directly only to peers with enough traffic | Battery, same. Off unless set |
 | Let single peers be connected directly always or never | See [battery.md](battery.md#always-or-never-for-single-pairs). A field of `config::Peer`, on demand unless set |
 | Upgrade busy peers of kernel WireGuard without relayed keepalives | Two Linux machines stayed on the relay, see [past_bugs](past_bugs/linux-pairs-stay-relayed.md) |

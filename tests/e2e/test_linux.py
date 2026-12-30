@@ -5,6 +5,7 @@ from mesh import one_by_one, wait_until
 
 ROUTES = "ip route show table 1000"
 BLOCK = "iptables -{} OUTPUT -o eth0 -p udp -j DROP"
+CUT = "iptables -{0} OUTPUT -p tcp --sport {1} -j DROP; iptables -{0} INPUT -p tcp --dport {1} -j DROP"
 
 
 def all_linked(nodes, link):
@@ -251,3 +252,37 @@ def test_the_relay_is_used_while_udp_is_blocked(mesh, hub):
         node.run(BLOCK.format("D"))
     wait_until(lambda: all_linked(pair, "direct"), 60, "a direct path is found")
     assert_all_ping(pair)
+
+
+def test_a_dead_relay_connection_is_replaced(mesh, hub):
+    """Nothing is sent and nobody closes it, as when a router has forgotten it"""
+    pair = mesh[1], mesh[2]
+    # In this order for the same reason as in test_direct_paths_only_while_busy
+    hub.direct("busy", *mesh)
+    hub.set(**hub.BATTERY, relay_ping_secs=15)
+    ports = lambda node: node.run(
+        "ss -Htn state established dst 10.77.0.2:8080 | awk '{print $3}' | sed 's/.*://'"
+    ).stdout.split()
+    cut = {}
+    try:
+        for node in one_by_one(mesh):
+            node.refresh()
+        wait_until(lambda: all_linked(mesh, "idle"), 60, "nobody talks")
+        for node in pair:
+            cut[node] = ports(node)
+            assert cut[node]
+            for port in cut[node]:
+                node.run(CUT.format("A", port))
+        # 15 s until the ping and 15 s for the answer, while TCP alone would take over 2 minutes
+        new = lambda: all(n.status()["relay_connected"] and set(ports(n)) - set(cut[n]) for n in pair)
+        wait_until(new, 45, "they are on the relay again")
+        assert_all_ping(pair)
+    finally:
+        for node, old in cut.items():
+            for port in old:
+                node.run(CUT.format("D", port))
+        hub.set()
+        hub.direct("always", *mesh)
+        for node in one_by_one(mesh):
+            node.refresh()
+    wait_until(lambda: all_linked(mesh, "direct"), 60, "all are direct again")

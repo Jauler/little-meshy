@@ -181,12 +181,39 @@ async fn members_can_be_disconnected_and_leave() {
 
 #[tokio::test(start_paused = true)]
 async fn a_quiet_connection_shows_that_it_is_alive() {
+    // An older device, which never pings, so it isn't asked either
     let (mut device, _) = connect(&Arc::default(), &key()).await;
-    let start = tokio::time::Instant::now();
+    let start = Instant::now();
     for minutes in 1..3 {
         assert_eq!(device.next().await.unwrap(), (KEEPALIVE, vec![]));
         assert_eq!(start.elapsed().as_secs(), minutes * 60);
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn silent_devices_are_asked_and_then_disconnected() {
+    let relay = Arc::default();
+    let key = key();
+    let (mut device, serving) = connect(&relay, &key).await;
+    // From now on it's known to answer
+    device.0.write_all(&message(PING, &[])).await.unwrap();
+    let start = Instant::now();
+    let answers = message(PONG, &[&[0; 8]]);
+    for minutes in 1..4 {
+        while device.next().await.unwrap().0 != PING {}
+        assert_eq!(start.elapsed().as_secs(), minutes * 60);
+        device.0.write_all(&answers).await.unwrap();
+    }
+    // No answer this time. What others send to it doesn't make it look alive.
+    let (mut other, _) = connect(&relay, &self::key()).await;
+    while !device.is_closed().await {
+        sleep(Duration::from_secs(1)).await;
+        other.send(&key.public(), b"hello").await;
+    }
+    // The loop above looks once per second
+    assert!((300..=301).contains(&start.elapsed().as_secs()));
+    assert!(matches!(serving.await.unwrap(), Ok(End::Silent)));
+    assert!(!relay.is_connected(&key.public()));
 }
 
 #[tokio::test(start_paused = true)]
