@@ -42,7 +42,8 @@ Made with the project owner in December 2026, unless something else is said.
 - A file never replaces another one. It becomes `photo (1).jpg`.
 - "Sent" means that the file is on the disk of the other device (`fsync`), under its name.
 - The sender tries for 10 minutes after the last progress, or for 1 minute if the device has
-  never answered.
+  never answered. Progress is what was sent, as the other device only confirms what it has when a
+  request ends. Otherwise, sending something for more than 10 minutes would leave no time at all.
 - Leaving the Wi-Fi doesn't break a transfer, as the addresses in the mesh stay the same. Tested
   between a direct path and the relay, not on a real phone.
 - Names of files aren't logged, as logs go to another device when something goes wrong.
@@ -78,10 +79,13 @@ Made with the project owner in December 2026, unless something else is said.
   interruption needs a file. Text becomes a small `.txt` file.
 - The permission to read a shared file ends with the screen that got it, so it's handed on to
   `SendService`, which keeps it until `stopSelf` with the id of that share.
-- **Doze doesn't stop a transfer.** Android counts an app with an open VPN as a "bound foreground
-  service", which keeps its network and its wake lock. Measured while receiving on an emulated
-  Android 16, at full speed in deep and light doze. The CPU of an emulator never sleeps, so a
-  real phone still has to be tried.
+- **Sleep doesn't stop a transfer.** Android counts an app with an open VPN as a "bound foreground
+  service", which keeps its network and its wake lock. Measured while receiving: at full speed in
+  deep and light doze on an emulated Android 16, and on a tablet with Android 11, lying there
+  without its cable and with the screen off for 5 minutes.
+- **Losing the Wi-Fi does, until it's back.** That tablet lost it then, and its driver can't look for
+  networks while the screen is off, so it only came back when somebody turned the screen on. While
+  sending, a minute without Wi-Fi was no problem: it went on 40 s after it was back.
 - The app asks for the permission for notifications when it needs one the first time: when a file
   is shared, or on its own screen once the phone takes files.
 

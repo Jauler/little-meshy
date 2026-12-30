@@ -74,6 +74,36 @@ struct Connection {
     _running: JoinSet<()>,
 }
 
+/// How long to go on without getting further
+struct Patience {
+    furthest: u64,
+    last_progress: Instant,
+    wait: Duration,
+}
+
+impl Patience {
+    fn new(now: Instant) -> Self {
+        Self {
+            furthest: 0,
+            last_progress: now,
+            wait: FIRST_WAIT,
+        }
+    }
+
+    /// Returns how long to wait before the next try, or nothing if it's no use any more
+    fn failed(&mut self, far: u64, limit: Duration, now: Instant) -> Option<Duration> {
+        if far > self.furthest {
+            *self = Self {
+                furthest: far,
+                ..Self::new(now)
+            };
+        }
+        let wait = self.wait;
+        self.wait = LONGEST_WAIT.min(wait * 2);
+        (now - self.last_progress + wait <= limit).then_some(wait)
+    }
+}
+
 /// Sends files to one device, one after the other
 pub struct Sender<F> {
     find: F,
@@ -106,11 +136,9 @@ impl<F: FnMut() -> Result<SocketAddr, Cause>> Sender<F> {
         self.upload = None;
         self.progress.send_replace(Progress::default());
         let size = file.metadata().await?.len();
-        let mut wait = FIRST_WAIT;
-        let mut last_progress = Instant::now();
-        let mut furthest = 0;
+        let mut patience = Patience::new(Instant::now());
         loop {
-            let mut position = furthest;
+            let mut position = 0;
             let error = match self.attempt(name, file, size, &mut position).await {
                 Ok(()) => return Ok(()),
                 Err(Failure::Final(error)) => return Err(error),
@@ -120,18 +148,18 @@ impl<F: FnMut() -> Result<SocketAddr, Cause>> Sender<F> {
             if file.metadata().await?.len() < size {
                 return Err("the file has changed while it was sent".into());
             }
-            if position > furthest {
-                (furthest, last_progress, wait) = (position, Instant::now(), FIRST_WAIT);
-            }
+            // The other device only confirms what it has once a request ends, and one can take
+            // hours. So what was sent counts as well.
+            let far = position.max(self.progress.borrow().sent);
             let limit = if self.reached { GIVE_UP } else { REACH };
-            debug!(%error, position, ?wait, reached = self.reached, "the connection failed");
-            if last_progress.elapsed() + wait > limit {
+            let wait = patience.failed(far, limit, Instant::now());
+            debug!(%error, position, far, ?wait, reached = self.reached, "the connection failed");
+            let Some(wait) = wait else {
                 return Err(error);
-            }
+            };
             let problem = Some(error.to_string());
             self.progress.send_modify(|p| p.problem = problem);
             sleep(wait).await;
-            wait = LONGEST_WAIT.min(wait * 2);
         }
     }
 
@@ -336,4 +364,33 @@ async fn text(answer: Response<Incoming>) -> String {
     let text = body.map(|b| String::from_utf8_lossy(&b.to_bytes()).into_owned());
     let text = text.filter(|t| !t.is_empty());
     text.unwrap_or_else(|| format!("it answered with {status}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_transfers_have_as_much_patience_as_short_ones() {
+        let start = Instant::now();
+        let minutes = |n: u64| start + Duration::from_secs(60 * n);
+        let mut patience = Patience::new(start);
+        assert_eq!(patience.failed(500, GIVE_UP, minutes(60)), Some(FIRST_WAIT));
+        // Nothing gets through
+        assert_eq!(
+            patience.failed(500, GIVE_UP, minutes(61)),
+            Some(FIRST_WAIT * 2)
+        );
+        assert!(patience.failed(500, GIVE_UP, minutes(69)).is_some());
+        assert_eq!(patience.failed(500, GIVE_UP, minutes(71)), None);
+        assert_eq!(patience.failed(501, GIVE_UP, minutes(72)), Some(FIRST_WAIT));
+    }
+
+    #[test]
+    fn a_device_that_never_answers_is_given_up_sooner() {
+        let start = Instant::now();
+        let mut patience = Patience::new(start);
+        assert_eq!(patience.failed(0, REACH, start + CONNECT), Some(FIRST_WAIT));
+        assert_eq!(patience.failed(0, REACH, start + REACH), None);
+    }
 }

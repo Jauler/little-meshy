@@ -10,6 +10,7 @@ x-node: &node
   devices: [/dev/net/tun]
   volumes:
     - build-cache:/cache:ro
+  environment: { RUST_BACKTRACE: "1" }
   networks: [lan]
 
 services:
