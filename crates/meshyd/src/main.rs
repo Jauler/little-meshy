@@ -61,8 +61,8 @@ fn main() -> std::process::ExitCode {
     let reports = Reports::new(logs, system::describe);
     let log = tracing_subscriber::fmt::layer()
         .with_ansi(std::io::stderr().is_terminal())
-        .with_writer(std::io::stderr)
-        .with_filter(LogFilter::new(filter));
+        .with_writer(std::io::stderr);
+    let log = LogFilter::new(filter).around(log);
     let history = reports.layer();
     tracing_subscriber::registry()
         .with(log)

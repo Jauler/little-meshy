@@ -18,8 +18,8 @@ pub fn start(filter: &str, reports: &Reports) {
         // The system's log has both already
         .without_time()
         .with_level(false)
-        .with_writer(Logcat)
-        .with_filter(LogFilter::new(filter));
+        .with_writer(Logcat);
+    let log = LogFilter::new(filter).around(log);
     let history = reports.layer();
     // Fails if it was started before, which is fine
     let _ = tracing_subscriber::registry()
