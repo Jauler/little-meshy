@@ -3,9 +3,11 @@
 //! The app stays thin: it owns the screen, the files and the `VpnService`. Everything
 //! that needs a decision is in here or in meshy-core.
 
+mod clipboard;
 mod log;
 mod os;
 
+use std::future::Future;
 use std::path::Path;
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -16,18 +18,20 @@ use meshy_core::engine::{self, Handle, Trigger};
 use meshy_core::hub::Invite;
 use meshy_core::manager::Service;
 use meshy_core::status;
-use meshy_services::Echo;
+use meshy_services::{clipboard as shared, Clipboard, Echo};
 use meshy_telio::{NativeSocket, Protector, Telio};
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 use tracing::{debug, warn};
 
+use clipboard::Phone;
 use os::Android;
 
 uniffi::setup_scaffolding!();
 
 /// How long the app may be blocked while everything is taken down
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
+const TURNED_OFF: &str = "little-meshy was turned off";
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum MeshError {
@@ -71,6 +75,8 @@ pub trait Platform: Send + Sync {
     fn open_tunnel(&self, settings: TunnelSettings) -> Result<i32, MeshError>;
     /// Keeps a socket out of the tunnel
     fn protect(&self, socket: i32) -> bool;
+    /// Puts a text on the clipboard that was copied on another device
+    fn show_copied(&self, text: String);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -203,6 +209,33 @@ impl From<control::Reported> for Reported {
     }
 }
 
+/// Who got a copy
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Shared {
+    /// Names of devices
+    pub to: Vec<String>,
+    /// Those that don't have it, at least not yet
+    pub not_to: Vec<String>,
+}
+
+impl From<Vec<shared::Delivery>> for Shared {
+    fn from(all: Vec<shared::Delivery>) -> Self {
+        let (to, not_to): (Vec<_>, _) = all.into_iter().partition(|d| d.problem.is_none());
+        let names = |all: Vec<shared::Delivery>| all.into_iter().map(|d| d.to).collect();
+        Self {
+            to: names(to),
+            not_to: names(not_to),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Copied {
+    pub text: String,
+    /// The device where that was
+    pub from: String,
+}
+
 /// Reports a problem while no node is running. The next one sends it.
 #[uniffi::export]
 pub fn keep_report(text: String) -> Result<Reported, MeshError> {
@@ -268,13 +301,13 @@ fn milliseconds(time: SystemTime) -> Option<i64> {
 }
 
 /// What this device can do for the others
-fn services() -> Vec<Arc<dyn Service>> {
+fn services(clipboard: Phone) -> Vec<Arc<dyn Service>> {
+    let mut services: Vec<Arc<dyn Service>> = vec![Arc::new(Clipboard::new(clipboard))];
     if cfg!(debug_assertions) {
         // For the tests
-        vec![Arc::new(Echo)]
-    } else {
-        vec![]
+        services.push(Arc::new(Echo));
     }
+    services
 }
 
 struct ProtectWith(Arc<dyn Platform>);
@@ -301,6 +334,7 @@ impl Protector for ProtectWith {
 pub struct MeshNode {
     engine: Handle,
     session: Arc<Session>,
+    clipboard: Phone,
     /// Taken when stopping
     running: Mutex<Option<(Runtime, JoinHandle<()>)>>,
 }
@@ -322,11 +356,14 @@ impl MeshNode {
             Some(protector as Arc<dyn Protector>),
         )
         .map_err(MeshError::new)?;
-        let task = runtime.spawn(engine::run(inbox, telio, Android::new(platform)));
-        let session = runtime.block_on(Session::new(engine.clone(), state, services(), reports()?));
+        let task = runtime.spawn(engine::run(inbox, telio, Android::new(platform.clone())));
+        let clipboard = Phone::new(platform);
+        let services = services(clipboard.clone());
+        let session = runtime.block_on(Session::new(engine.clone(), state, services, reports()?));
         Ok(Arc::new(Self {
             engine,
             session: Arc::new(session.map_err(MeshError::new)?),
+            clipboard,
             running: Mutex::new(Some((runtime, task))),
         }))
     }
@@ -338,19 +375,46 @@ impl MeshNode {
 
     /// Reports a problem that the user noticed. Blocks until it's sent, or for half a minute.
     pub fn report(&self, text: String) -> Result<Reported, MeshError> {
-        let (tell, told) = mpsc::channel();
-        {
-            let running = self.running.lock().map_err(MeshError::new)?;
-            let (runtime, _) = running.as_ref().ok_or(MeshError::new("already stopped"))?;
-            let session = self.session.clone();
-            runtime.spawn(async move { tell.send(session.report(text).await) });
-        }
-        // Not inside of the lock, so that the node can be stopped in the meantime
-        match told.recv() {
-            Ok(reported) => reported.map(Reported::from).map_err(MeshError::new),
-            Err(_) => Ok(Reported::Waiting {
+        let session = self.session.clone();
+        match self.wait(async move { session.report(text).await })? {
+            Some(reported) => reported.map(Reported::from).map_err(MeshError::new),
+            None => Ok(Reported::Waiting {
                 why: "it was turned off".into(),
             }),
+        }
+    }
+
+    /// Sends a text to the clipboard of all devices that want it. Blocks until the first ones
+    /// have it, or for half a minute.
+    pub fn share(&self, text: String) -> Result<Shared, MeshError> {
+        let clipboard = self.clipboard.clone();
+        let shared = self.wait(async move { clipboard.share(text).await })?;
+        let shared = shared.ok_or(MeshError::new(TURNED_OFF))?;
+        shared.map(Shared::from).map_err(MeshError::new)
+    }
+
+    /// Asks the others for the newest text that was copied anywhere. Blocks just as long.
+    pub fn newest_copy(&self) -> Result<Option<Copied>, MeshError> {
+        let clipboard = self.clipboard.clone();
+        let newest = self.wait(async move { clipboard.newest().await })?;
+        let newest = newest.ok_or(MeshError::new(TURNED_OFF))?;
+        let newest = newest.map_err(MeshError::new)?;
+        Ok(newest.map(|c| Copied {
+            text: c.text.to_string(),
+            from: c.from.name,
+        }))
+    }
+
+    /// Call this when the screen goes off
+    pub fn put_away(&self) {
+        self.clipboard.put_away();
+    }
+
+    /// Call this when the user unlocks the phone. Doesn't block.
+    pub fn picked_up(&self) {
+        let clipboard = self.clipboard.clone();
+        if let Err(error) = self.spawn(async move { clipboard.catch_up().await }) {
+            debug!(%error, "can't look for new copies");
         }
     }
 
@@ -407,7 +471,24 @@ impl MeshNode {
 }
 
 impl MeshNode {
-    fn block_on<R>(&self, future: impl std::future::Future<Output = R>) -> Result<R, MeshError> {
+    fn spawn(&self, task: impl Future<Output = ()> + Send + 'static) -> Result<(), MeshError> {
+        let running = self.running.lock().map_err(MeshError::new)?;
+        let (runtime, _) = running.as_ref().ok_or(MeshError::new(TURNED_OFF))?;
+        runtime.spawn(task);
+        Ok(())
+    }
+
+    /// For what takes long, as the node can be stopped in the meantime. Returns nothing then.
+    fn wait<R: Send + 'static>(
+        &self,
+        work: impl Future<Output = R> + Send + 'static,
+    ) -> Result<Option<R>, MeshError> {
+        let (tell, told) = mpsc::channel();
+        self.spawn(async move { drop(tell.send(work.await)) })?;
+        Ok(told.recv().ok())
+    }
+
+    fn block_on<R>(&self, future: impl Future<Output = R>) -> Result<R, MeshError> {
         let running = self.running.lock().map_err(MeshError::new)?;
         let (runtime, _) = running.as_ref().ok_or(MeshError::new("already stopped"))?;
         Ok(runtime.block_on(future))
@@ -430,5 +511,19 @@ mod tests {
             assert!(error.to_string().contains("copy it again"), "{error}");
         }
         assert!(leave(folder, true).is_err());
+    }
+
+    #[test]
+    fn the_app_is_told_who_got_a_copy() {
+        let delivery = |to: &str, problem: Option<&str>| shared::Delivery {
+            to: to.into(),
+            problem: problem.map(Into::into),
+        };
+        let all = vec![delivery("a", None), delivery("b", Some("it's off"))];
+        let expected = Shared {
+            to: vec!["a".into()],
+            not_to: vec!["b".into()],
+        };
+        assert_eq!(Shared::from(all), expected);
     }
 }

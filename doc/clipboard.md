@@ -1,7 +1,8 @@
 # Shared clipboard
 
-Status: works between Linux devices, tested with sway in the E2E tests. Not tested: KDE.
-Android comes next.
+Status: works between Linux devices and Android, in the E2E tests with sway and an emulated phone.
+Not tested: KDE, and a real phone in a real network. On a tablet with Android 11 the menu entries,
+the tile and the notices were tried, but without a connection.
 
 | Part | Where | What it does |
 |---|---|---|
@@ -9,6 +10,7 @@ Android comes next.
 | Protocol | `clipboard/talk.rs` and `clipboard/serve.rs` there | HTTP. The table of requests is in `talk.rs` |
 | User's socket | `desktop.rs` in `meshyd` | Between the service and the user's session. Implements the trait `Place` |
 | Desktop | `cli/clipboard.rs` and `cli/wayland.rs` in `meshyd` | `meshy clipboard`, `meshy copy`, `meshy paste` |
+| Phone | `clipboard.rs` in `meshy-android`, `Clipboard.kt` in the app | Receiving, "Send to my devices" and the tile. Implements `Place` as well |
 
 `exec meshy clipboard` in sway's config connects the desktop. It waits while the service is off.
 
@@ -21,12 +23,12 @@ Made with the project owner in December 2026, unless something else is said.
 - **"Send automatically" is a switch per Linux device,** off by default. While it's off,
   `meshy copy` sends what is on the clipboard, for example with a key binding.
 - **Both ends prove that they are little-meshy,** with a secret from the keys of both devices
-  (`Manager::prove`). The address isn't enough: every app on a
-  phone has it, and the clipboard often holds passwords. Proving only who asks wouldn't do either,
-  because an app could listen on the port that the service had before. It also keeps web pages out.
+  (`Manager::prove`). The address isn't enough: every app on a phone has it, and the clipboard
+  often holds passwords. Proving only who asks wouldn't do either, because an app could listen on
+  the port that the service had before. It also keeps web pages out.
 - **Only devices where the service is on can send or ask.**
-- **Photos and files don't belong here,** but to file sharing (`ideas.txt`). This is for text, and maybe later for images
-  that were copied.
+- **Photos and files don't belong here,** but to file sharing (`ideas.txt`). This is for text, and
+  maybe later for images that were copied.
 - **The device where something was copied sends it to all others itself.** Nobody sends on what it
   got, so nothing can go in circles.
 - **The newest copy wins, by its age.** Devices say how long ago something was copied, so their
@@ -49,6 +51,25 @@ Made with the project owner in December 2026, unless something else is said.
   missing, although sending to them goes on. Otherwise one that is off would delay each copy.
 - A device that can't be reached isn't tried again. It asks when its service starts, but a laptop
   that slept misses what was copied meanwhile, until the next copy or `meshy paste`.
+
+## Android
+
+- **Apps can set the clipboard in the background, but not read it** (since Android 10). Tried on a
+  tablet with Android 11: setting works while the app is idle, with the screen off and on the lock
+  screen. So copies arrive by themselves, but sending needs a tap.
+- **"Send to my devices"** is in the menu for selected text and in the share menu, for text and links
+  only. Some text fields don't offer the first one, as Android leaves it out for those without an id.
+- **A tile in the Quick Settings gets the newest copy,** for phones that don't receive by themselves.
+  It opens an activity without a screen, because only that closes the panel, which would hide
+  the notice.
+- **In deep sleep Android blocks the app's network,** so copies are missed. When the phone is
+  unlocked, it asks the others once. That's a small request to each Linux device.
+- **After unlocking, only what was copied since the screen went off counts.** The app can't see when
+  the user copies something on the phone itself, but that only happens while the screen is on.
+  So nothing they copied by hand is replaced by something older.
+- **Any app on the phone can open "Send to my devices"** with a text of its own, as with every entry in
+  the share menu, and so put something on the other clipboards. Accepted, as it can't read
+  anything, and the user sees the notice. (Proposed, not confirmed by the project owner.)
 
 ## Pitfalls
 

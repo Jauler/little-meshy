@@ -2064,6 +2064,7 @@ dependencies = [
 name = "meshy-android"
 version = "0.3.1"
 dependencies = [
+ "futures",
  "ipnet",
  "meshy-client",
  "meshy-core",

@@ -177,3 +177,69 @@ def test_nobody_else_can_use_it(desktops, mesh):
     assert mesh[1].run(f"{status} {url}/clipboard").stdout == "401"
     for node in mesh:
         assert "confidential" not in node.log()
+
+
+@pytest.fixture(scope="module")
+def handset(desktops, phone, mesh, hub):
+    """The phone, which takes part as well"""
+    wait_until(lambda: hub.service(phone, "clipboard"), 20, "the phone offers the service")
+    hub.choose(phone, service="clipboard")
+    wait_until(lambda: hub.usage(phone, "clipboard") == "running", 30, "it runs on the phone")
+    for node in mesh:
+        node.refresh()
+        wait_until(lambda: provider(node, phone), 10, f"{node} knows the phone")
+    yield phone
+    hub.choose(phone, enabled=False, service="clipboard")
+
+
+SEND = "lt.meshy.app.SendActivity"
+
+
+def test_a_copy_gets_to_the_phone(desktops, handset):
+    handset.run("input keyevent HOME")
+    desktops[0].copy("for the phone")
+    wait_until(lambda: handset.paste() == "for the phone", 20, "it's there")
+    # With the screen off as well
+    handset.run("input keyevent SLEEP")
+    desktops[0].copy("while it sleeps")
+    desktops[1].gets("while it sleeps")
+    handset.run("input keyevent WAKEUP && wm dismiss-keyguard")
+    wait_until(lambda: handset.paste() == "while it sleeps", 20, "it's there")
+
+
+def test_the_phone_sends_what_is_shared_or_selected(desktops, handset):
+    for action, extra in [("SEND", "TEXT"), ("PROCESS_TEXT", "PROCESS_TEXT")]:
+        handset.run(f"am start -n {handset.APP}/{SEND} -a android.intent.action.{action} "
+                    f"-t text/plain --es android.intent.extra.{extra} 'from {action}'")
+        for desktop in desktops:
+            desktop.gets(f"from {action}")
+
+
+def test_the_phone_gets_what_it_missed_when_it_is_unlocked(desktops, handset, mesh):
+    handset.run("input keyevent SLEEP")
+    time.sleep(1)
+    # As in deep sleep, when Android blocks its network
+    block = f"OUTPUT -d {handset.ip} -p tcp -j DROP"
+    mesh[0].run(f"iptables -I {block}")
+    failed = lambda: mesh[0].log().count("a copy didn't get there")
+    before = failed()
+    desktops[0].copy("missed")
+    desktops[1].gets("missed")
+    wait_until(lambda: failed() > before, 60, "the sender gives up")
+    mesh[0].run(f"iptables -D {block}")
+    handset.run("input keyevent WAKEUP && wm dismiss-keyguard")
+    wait_until(lambda: handset.paste() == "missed", 40, "it's there")
+
+
+def test_the_tile_gets_what_does_not_come_by_itself(desktops, handset, mesh, hub):
+    hub.choose(handset, service="clipboard", receive=False)
+    wait_until(lambda: not receives(mesh[0], handset), 30, "the phone only wants to ask now")
+    desktops[0].copy("by hand")
+    desktops[1].gets("by hand")
+    assert handset.paste() != "by hand"
+    tile = f"{handset.APP}/lt.meshy.app.ClipboardTile"
+    handset.run(f"cmd statusbar add-tile {tile}")
+    # Android starts it first
+    time.sleep(2)
+    handset.run(f"cmd statusbar click-tile {tile}")
+    wait_until(lambda: handset.paste() == "by hand", 40, "the tile gets it")
