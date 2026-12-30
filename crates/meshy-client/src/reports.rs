@@ -66,6 +66,8 @@ struct Inner {
     system: Box<dyn Fn() -> Value + Send + Sync>,
     /// Held while the file with the limits is in use
     limits: Mutex<()>,
+    /// Held while a report is written, as others could choose the same name for theirs
+    saving: Mutex<()>,
     errors: mpsc::Sender<Reason>,
     /// Taken by [`run`](Reports::run)
     caught: Mutex<Option<mpsc::Receiver<Reason>>>,
@@ -95,6 +97,7 @@ impl Reports {
             level: Mutex::default(),
             system: Box::new(system),
             limits: Mutex::default(),
+            saving: Mutex::default(),
             errors,
             caught: Mutex::new(Some(caught)),
             added: Notify::new(),
@@ -252,6 +255,7 @@ impl Reports {
         let pieces = self.0.history.pieces().map_err(error)?;
         let report = compress(&header, &pieces).map_err(error)?;
 
+        let _saving = lock(&self.0.saving);
         let paths = (time..).map(|t| folder.join(format!("{t:013}.{ENDING}")));
         let path = paths.into_iter().find(|p| !p.exists());
         let path = path.ok_or_else(|| error(io::ErrorKind::AlreadyExists.into()))?;
@@ -604,6 +608,23 @@ mod tests {
         assert!(all.contains("it broke code=7"), "{all}");
         assert_eq!(all.matches("\"kind\": \"error\"").count(), 1);
         task.abort();
+    }
+
+    #[test]
+    fn reports_at_the_same_time_are_all_kept() {
+        let folder = Folder::new("together");
+        let reports = reports(&folder);
+        std::thread::scope(|scope| {
+            for thread in 0..8 {
+                let reports = &reports;
+                scope.spawn(move || {
+                    for n in 0..5 {
+                        reports.keep(format!("{thread} {n}")).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(waiting(&reports).len(), 40);
     }
 
     #[test]
