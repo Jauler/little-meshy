@@ -91,6 +91,10 @@ mod tests {
     }
 
     fn logged_by(filter: &LogFilter, then: impl Fn()) -> String {
+        // While one thread meets a line of code for the first time, tracing lets others pass it
+        // before their filter knows about it
+        static ONE_BY_ONE: Mutex<()> = Mutex::new(());
+        let _guard = ONE_BY_ONE.lock().unwrap_or_else(|e| e.into_inner());
         let lines = Lines::default();
         let writer = lines.clone();
         let layer = tracing_subscriber::fmt::layer()
