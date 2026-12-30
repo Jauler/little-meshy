@@ -7,6 +7,7 @@ first when something looks familiar: the same cause often shows up in another pl
 |---|---|
 | [nodes-without-a-session.md](nodes-without-a-session.md) | Two nodes can't ping each other for up to 30 s after a start, while their status says they're connected |
 | [late-direct-connection.md](late-direct-connection.md) | Direct connections took 25 s longer than needed |
+| [linux-pairs-stay-relayed.md](linux-pairs-stay-relayed.md) | Two Linux machines stay on the relay, however much they talk |
 | [hub-without-web-page.md](hub-without-web-page.md) | The hub was deployed without its web page, though the build succeeded |
 | [closed-stdout.md](closed-stdout.md) | libtelio panicked when nobody read its output |
 

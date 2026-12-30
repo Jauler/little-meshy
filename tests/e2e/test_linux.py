@@ -126,13 +126,14 @@ def test_direct_paths_only_while_busy(mesh, hub):
         for node in one_by_one(mesh):
             node.refresh()
         wait_until(lambda: all_linked(mesh, "idle"), 60, "nobody talks")
-        a, b = mesh[1], mesh[2]
-        a.run(f"ping -i 0.1 -s 1000 {b.ip} > /dev/null & sleep 0.1")
-        wait_until(lambda: a.link(b) == "direct" == b.link(a), 60, "a busy pair goes direct")
-        assert a.link(mesh[0]) == "idle"
-        a.run("pkill ping")
-        wait_until(lambda: a.link(b) == "relay" == b.link(a), 60, "and back when it's quiet")
-        assert_all_ping((a, b))
+        # Kernel and neptun report a keepalive of 0 differently, and one neptun end is enough
+        for a, b in ((mesh[1], mesh[2]), (mesh[0], mesh[1])):
+            a.run(f"ping -i 0.1 -s 1000 {b.ip} > /dev/null & sleep 0.1")
+            wait_until(lambda: a.link(b) == "direct" == b.link(a), 60, "a busy pair goes direct")
+            assert a.link(mesh[3]) == "idle"
+            a.run("pkill ping")
+            wait_until(lambda: a.link(b) == "relay" == b.link(a), 60, "and back when it's quiet")
+            assert_all_ping((a, b))
     finally:
         hub.set()
         for node in one_by_one(mesh):

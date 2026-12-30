@@ -98,8 +98,7 @@ replaces them.
 | `meshy-e2e-kernel1-1.log` and so on | `meshyd`, our crates and libtelio, at debug level |
 | `meshy-e2e-phone-1.log` | The phone's whole system log. The app is the tag `meshy`, Kotlin and Rust alike |
 
-All times are UTC. Debug builds of libtelio write private keys to the log. That's fine for
-these nodes, whose keys are made for one run.
+All times are UTC.
 
 ### Android
 
