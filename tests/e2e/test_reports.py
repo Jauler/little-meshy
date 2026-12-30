@@ -49,7 +49,10 @@ def collected(collector, sender, kind):
 
 
 def test_a_problem_can_be_reported_without_a_collector(mesh):
-    """Runs before there is one"""
+    """Runs before there is one, but the phone's tests had one, which the node may still know"""
+    mesh[1].refresh()
+    known = lambda: [p for p in mesh[1].status()["providers"] if p["name"] == "logs"]
+    wait_until(lambda: not known(), 20, "the node knows no collector")
     said = mesh[1].run("meshy report it is slow").stdout
     assert "saved" in said and "no device collects logs" in said
     assert waiting(mesh[1])
@@ -75,6 +78,26 @@ def test_reports_arrive_at_the_collector(collector, mesh, hub):
     wait_until(lambda: "report" in hub.service(collector, "logs")["status"], 10, "the page says it")
 
 
+def test_the_hub_chooses_how_detailed_the_logs_are(collector, mesh, hub):
+    node = mesh[1]
+    hub.set_for(node, log_level="info")
+    node.refresh()
+    wait_until(lambda: hub.applied(node)["state"] == "applied", 20, "the node uses it")
+    before = len(collected(collector, node, "asked"))
+    # Asks others and the hub, which writes many lines at debug level
+    node.refresh()
+    time.sleep(3)
+    node.run("meshy report")
+    reports = collected(collector, node, "asked")
+    assert len(reports) == before + 1
+    _, _, log = reports[-1][1].rpartition("changing the level of the log")
+    assert "to=Info" in log
+    assert "DEBUG" not in log
+    hub.set_for(node)
+    node.refresh()
+    wait_until(lambda: hub.applied(node)["state"] == "applied", 20, "the node uses it")
+
+
 def test_a_crash_is_reported(collector, mesh):
     node = mesh[1]
     # Earlier tests may have caused enough for a day
@@ -96,13 +119,16 @@ def test_a_crash_is_reported(collector, mesh):
 
 def test_a_device_that_is_turned_off_causes_no_report(collector, mesh):
     others = [n for n in mesh if n is not mesh[3]]
-    before = files(collector, COLLECTED)
+    # Not from the phone, whose path to a node that an earlier test killed may have flapped
+    ends = tuple(f"_{n.name}.log.gz" for n in others)
+    reports = lambda: [f for f in files(collector, COLLECTED) if f.endswith(ends)]
+    before = reports()
     limits = [n.run(f"cat {LIMITS}", check=False).stdout for n in others]
     mesh[3].stop()
     time.sleep(20)
     mesh[3].start()
     wait_until(lambda: mesh[3].link(mesh[0]) == "direct", 60, "it's back")
-    assert files(collector, COLLECTED) == before
+    assert reports() == before
     assert limits == [n.run(f"cat {LIMITS}", check=False).stdout for n in others]
 
 

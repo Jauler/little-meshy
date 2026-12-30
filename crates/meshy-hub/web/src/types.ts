@@ -4,6 +4,8 @@ export type Direct = "busy" | "always" | "never";
 
 export type Provider = "local" | "stun" | "upnp";
 
+export type LogLevel = "debug" | "info" | "warn";
+
 export type Settings = { 
 /**
  * How often the relay may wake the device
@@ -12,7 +14,11 @@ relay_wake_minutes: number,
 /**
  * How often the device asks the hub for changes
  */
-poll_minutes: number, providers: Array<Provider>, endpoint_interval_secs: number, upgrade_bytes_per_sec: number, idle_bytes_per_sec: number, idle_timeout_secs: number, keepalive_direct_secs: number, 
+poll_minutes: number, 
+/**
+ * Devices up to version 0.3.0 always use debug
+ */
+log_level: LogLevel, providers: Array<Provider>, endpoint_interval_secs: number, upgrade_bytes_per_sec: number, idle_bytes_per_sec: number, idle_timeout_secs: number, keepalive_direct_secs: number, 
 /**
  * 0 turns it off, except for peers with [`Direct::Always`]
  */

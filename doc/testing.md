@@ -1,6 +1,7 @@
 # Testing
 
-Status: implemented for Linux and Android. Only Linux nodes are tested behind NAT. "Tried" means it was
+Status: implemented for Linux and Android. The E2E tests only have Linux nodes behind
+NAT; for real ones see [stun.md](stun.md#tested). "Tried" means it was
 run by hand on the development machine (Debian 12, kernel 6.1, x86_64, KVM).
 
 ## Running them
@@ -21,8 +22,9 @@ GitHub runs all of this as well, see [ci.md](ci.md).
 
 ### On another computer
 
-`./dev on root@100.64.1.10 e2e --android` does the same on littleworker over SSH, building included.
-Any other computer works too. The address is the one in our own mesh, see `CLAUDE.md`.
+`./dev on root@100.64.1.10 e2e --android` does the same on littleworker over SSH, building
+included, also of the app. Any other computer works too. The address is the one in our own mesh,
+see `CLAUDE.md`.
 `check`, `test`, `cov`, `lint` and `android` work too. So two checkouts can be tested at the same
 time, one here and one there.
 
@@ -173,4 +175,4 @@ after the relay was stopped.
 Still open:
 
 Battery use, switching between Wi-Fi and mobile data, manufacturer restrictions on
-background apps, real carrier NATs, and Nord's relays and API.
+background apps, and Nord's relays and API.

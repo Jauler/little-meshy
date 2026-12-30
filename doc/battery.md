@@ -195,6 +195,9 @@ never. Also our patch. The hub sends it with the network, the same to both ends.
 - **Both ends need a version that knows the modes.** An older one treats every pair as "on
   demand": it keeps moving an "always" pair back to the relay, and keeps trying to go direct
   with a "never" pair (read in code).
+- **While the two ends have different modes, the path can switch every 5 s**: "always" asks for a
+  direct path, "on demand" moves the idle pair back (seen in E2E). It ends when both have asked
+  the hub, after 5 minutes at most, so we don't handle it. It can cause a report of a flapping path.
 - `idle_timeout_secs` is at least 15, because relayed packets are ignored for that long
   after an upgrade. `idle_bytes_per_sec` can't be above `upgrade_bytes_per_sec`.
 - **A relay connection that died silently is now worse**: a quiet node can't be reached

@@ -61,8 +61,9 @@ bury the rest. When a repeating condition starts or ends, log that at `debug` or
   `release_max_level_debug`, and that applies to the whole program. Don't put anything
   there that is needed to understand a problem on a real machine.
 - **Each device also keeps the last 2 hours at debug level,** whatever the normal log shows,
-  and sends them when something goes wrong. See [reports.md](reports.md). An `error` causes such a
-  report, so use it only for what the table above says.
+  unless the admin chose less for it. It sends them when something goes wrong, see
+  [reports.md](reports.md). An `error` causes such a report, so use it only for what the table
+  above says.
 - `meshyd --log debug` or `MESHY_LOG`; on Android `adb logcat -s meshy`, with debug logs
   in debug builds.
 - Put a consolidation run in a span that carries its trigger. Every line inside it then

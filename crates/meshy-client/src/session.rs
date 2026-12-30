@@ -5,7 +5,7 @@ use std::sync::Arc;
 use meshy_core::config::Node;
 use meshy_core::control::Reported;
 use meshy_core::engine::{Handle, Stopped};
-use meshy_core::hub::{Invite, Membership};
+use meshy_core::hub::{Current, Invite, Membership};
 use meshy_core::keys::SecretKey;
 use meshy_core::manager::{self, Manager, Service};
 use meshy_core::member::{self, Contact, Contacted, HubError};
@@ -99,9 +99,16 @@ impl Session {
         let hub = HttpHub::new(membership, &key)?;
         let state = self.state.clone();
         let saved = state.network();
+        let reports = self.reports.clone();
+        if let Some(saved) = &saved {
+            reports.set_level(saved.settings.log_level);
+        }
         let (engine, contact) = (self.engine.clone(), self.contact.clone());
         let services = self.services.clone();
-        let save = move |network: &_| state.save_network(network);
+        let save = move |network: &Current| {
+            reports.set_level(network.settings.log_level);
+            state.save_network(network);
+        };
         Ok(tokio::spawn(member::run(
             hub, key, saved, engine, services, contact, save,
         )))

@@ -22,6 +22,17 @@ pub enum Provider {
     Upnp,
 }
 
+/// How detailed the log is that a device keeps for reports of problems. See `doc/reports.md`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub enum LogLevel {
+    #[default]
+    Debug,
+    Info,
+    Warn,
+}
+
 /// Names it doesn't know are ignored, or a newer hub couldn't talk to older devices
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -31,6 +42,8 @@ pub struct Settings {
     pub relay_wake_minutes: u32,
     /// How often the device asks the hub for changes
     pub poll_minutes: u32,
+    /// Devices up to version 0.3.0 always use debug
+    pub log_level: LogLevel,
 
     // The rest are libtelio's features, see `features()` for their names there
     pub providers: Vec<Provider>,
@@ -79,6 +92,7 @@ impl Default for Settings {
         Self {
             relay_wake_minutes: 10,
             poll_minutes: 5,
+            log_level: LogLevel::Debug,
             providers: vec![Provider::Local, Provider::Stun, Provider::Upnp],
             endpoint_interval_secs: 120,
             upgrade_bytes_per_sec: 120,
@@ -300,6 +314,16 @@ mod tests {
         let newer = r#"{"colour": 1, "direct": "always"}"#;
         let newer: Settings = serde_json::from_str(newer).unwrap();
         assert_eq!(newer, Settings::default());
+    }
+
+    #[test]
+    fn another_log_level_needs_no_new_tunnel() {
+        let all = Settings::default();
+        let one = all.with(&overrides(json!({"log_level": "info"}))).unwrap();
+        assert_eq!(one.log_level, LogLevel::Info);
+        assert_eq!(one.features(), all.features());
+        assert_ne!(one.id(&[]), all.id(&[]));
+        assert!(all.with(&overrides(json!({"log_level": "loud"}))).is_err());
     }
 
     #[test]

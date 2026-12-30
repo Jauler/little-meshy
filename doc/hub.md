@@ -293,7 +293,10 @@ The container kept the hub apart from the rest of the server. Here `meshy-hub.se
 - **It removes the interfaces and rules when it stops**, which a container does by itself.
 - `/run/meshy-hub.sock` is a link, because the hub can only write to its own folder in `/run`.
 
-Not tested: `meshyd` on the same machine. Both have a route for 100.64.0.0/10.
+`meshyd` works on the same machine when the hub runs in the container, with STUN and direct
+paths. Not tested together with the hub's Debian package, as both have a route for
+100.64.0.0/10. Services that Docker binds to the mesh address need Docker to start after
+`meshyd` and to wait for the address; `meshyd` starts without the hub, so that's no circle.
 
 About nginx:
 

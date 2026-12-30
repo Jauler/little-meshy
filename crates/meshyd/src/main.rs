@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::Parser;
-use meshy_client::{log_panics, Reports, Session, State};
+use meshy_client::{log_panics, LogFilter, Reports, Session, State};
 use meshy_core::control::{Request, Response, Token};
 use meshy_core::engine::{self, Trigger};
 use meshy_core::manager::Service;
@@ -62,7 +62,7 @@ fn main() -> std::process::ExitCode {
     let log = tracing_subscriber::fmt::layer()
         .with_ansi(std::io::stderr().is_terminal())
         .with_writer(std::io::stderr)
-        .with_filter(filter);
+        .with_filter(LogFilter::new(filter));
     let history = reports.layer();
     tracing_subscriber::registry()
         .with(log)
