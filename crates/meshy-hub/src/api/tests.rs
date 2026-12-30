@@ -457,17 +457,18 @@ async fn members_get_their_settings_and_report_back() {
         let answer = test.device(Method::GET, "/v1/network", Some(key));
         async {
             let current = answer.await.json::<Current>();
-            assert_eq!(
-                current.settings_id,
-                current.settings.id(&current.mesh.peers)
-            );
-            current.settings
+            assert_eq!(current.settings_id, current.settings.id(&current.mesh));
+            current
         }
     };
-    let of_phone = settings(&phone).await;
+    let Current {
+        settings: of_phone,
+        settings_id: id,
+        ..
+    } = settings(&phone).await;
     assert_eq!(of_phone.poll_minutes, 15);
     assert_eq!(of_phone.features()["multicast"], true);
-    let of_laptop = settings(&laptop).await;
+    let of_laptop = settings(&laptop).await.settings;
     assert_eq!(of_laptop.features()["multicast"], false);
 
     let applied = || async {
@@ -486,7 +487,6 @@ async fn members_get_their_settings_and_report_back() {
         }
     };
     assert_eq!(applied().await, SettingsUse::Unknown);
-    let id = of_phone.id(&[]);
     for (id, problem, expected) in [
         ("older", None, SettingsUse::Waiting),
         (&*id, None, SettingsUse::Applied),
@@ -565,6 +565,7 @@ async fn a_choice_for_a_pair_reaches_both_devices() {
             settings: current.settings_id.clone(),
             problem: None,
             services: vec![],
+            networks: Default::default(),
         };
         test.hub.reports().insert(phone.public(), report);
         assert_eq!(list().await[0].applied, expected);
@@ -575,6 +576,86 @@ async fn a_choice_for_a_pair_reaches_both_devices() {
     set(phone, phone.public(), "always").await.failed(400);
     set(phone, laptop.public(), "often").await.failed(400);
     set(phone, [9; 32].into(), "always").await.failed(404);
+}
+
+#[tokio::test]
+async fn a_route_reaches_its_devices_and_its_gateway() {
+    let test = TestHub::new();
+    let keys = [
+        test.member("phone").await,
+        test.member("home").await,
+        test.member("tv").await,
+    ];
+    let [phone, home, tv] = &keys;
+    let report = |key: &SecretKey, networks: Value| {
+        let body = json!({"settings": "", "problem": null, "networks": networks});
+        let (path, key) = (format!("{}/report", path(key)), key.clone());
+        let test = &test;
+        async move { assert_eq!(test.put(&key, &path, body).await.status, 204) }
+    };
+    let choice = |devices: Value| json!({"network": "192.168.1.9/24", "gateway": home.public(), "devices": devices});
+    let add = |body| test.admin(Method::POST, "/v1/routes", Some(body));
+
+    // It hasn't said that it can
+    add(choice(json!(null))).await.failed(409);
+    let can = json!({"hidden": [], "gateway": {"unknown": [], "problem": null}});
+    report(home, can.clone()).await;
+    assert!(test.members().await[1].can_route);
+    let before = test.current(phone).await;
+    let of_tv = test.current(tv).await;
+
+    let answer = add(choice(json!([phone.public()]))).await;
+    assert_eq!(answer.status, 201);
+    let route: RouteInfo = answer.json();
+    let at = format!("/v1/routes/{}", route.id);
+    assert_eq!(answer.headers[LOCATION], at.as_str());
+    let network: Ipv4Net = "192.168.1.0/24".parse().unwrap();
+    assert_eq!(route.network, network);
+    assert_eq!(route.devices, Some(vec![phone.public()]));
+
+    let of_phone = test.current(phone).await;
+    assert_eq!(of_phone.mesh.peers[0].networks, [network]);
+    assert_ne!(of_phone.settings_id, before.settings_id);
+    assert_eq!(test.current(tv).await, of_tv, "it doesn't even know");
+    let access = &test.current(home).await.mesh.gateway_to[0];
+    assert_eq!(
+        (access.network, &*access.from),
+        (network, &[of_phone.mesh.node.ip][..])
+    );
+
+    // What the devices make of it
+    let hidden = json!([{"network": network, "by": "192.168.1.0/25"}]);
+    report(phone, json!({"hidden": hidden, "gateway": null})).await;
+    report(tv, json!({"hidden": hidden, "gateway": null})).await;
+    let gateway = json!({"unknown": [network], "problem": "no nft"});
+    report(home, json!({"hidden": [], "gateway": gateway})).await;
+    let list = || async {
+        let list = test.admin(Method::GET, "/v1/routes", None).await;
+        list.json::<Vec<RouteInfo>>()
+    };
+    let expected = RouteInfo {
+        unknown: true,
+        problem: Some("no nft".into()),
+        hidden: [(phone.public(), vec!["192.168.1.0/25".parse().unwrap()])].into(),
+        ..route
+    };
+    assert_eq!(list().await, [expected]);
+
+    add(choice(json!(null))).await.failed(409);
+    let change = |body| test.admin(Method::PUT, &at, Some(body));
+    assert_eq!(change(choice(json!(null))).await.status, 204);
+    assert_eq!(list().await[0].devices, None);
+    assert_eq!(test.current(tv).await.mesh.peers[1].networks, [network]);
+
+    change(json!({"network": "192.168.1.0/24", "gateway": home.public()}))
+        .await
+        .failed(400);
+    change(json!({"network": "home", "gateway": home.public(), "devices": null}))
+        .await
+        .failed(400);
+    assert_eq!(test.admin(Method::DELETE, &at, None).await.status, 204);
+    test.admin(Method::DELETE, &at, None).await.failed(404);
+    assert_eq!(test.current(phone).await, before);
 }
 
 #[tokio::test]
@@ -898,6 +979,8 @@ fn the_web_page_knows_the_current_types() {
         PairTraffic::decl(&config),
         History::decl(&config),
         SetDirect::decl(&config),
+        RouteInfo::decl(&config),
+        RouteChoice::decl(&config),
         NewInvite::decl(&config),
         OpenInvite::decl(&config),
         qr::Drawing::decl(&config),

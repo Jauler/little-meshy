@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
-use crate::config::{Direct, MeshPeer};
+#[cfg(doc)]
+use crate::config::MeshPeer;
+use crate::config::{Direct, Mesh};
 
 /// Where libtelio looks for addresses at which others can reach this device
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,12 +128,17 @@ impl Settings {
     }
 
     /// Tells versions of the settings apart, so that a device can say which ones it uses.
-    /// What is set for its pairs counts too, but not who else is in the network.
+    /// What is set for its pairs and the networks it reaches or opens count too, but not who
+    /// else is in the mesh.
     /// Only for the hub, see [`Current::settings_id`](crate::hub::Current)
-    pub fn id(&self, peers: &[MeshPeer]) -> String {
+    pub fn id(&self, mesh: &Mesh) -> String {
+        let peers = &mesh.peers;
         let special = peers.iter().filter(|p| p.direct != Direct::default());
         let special: Vec<_> = special.map(|p| (p.node.key, p.direct)).collect();
-        short_id(&json!([self, special]))
+        let with_networks = peers.iter().filter(|p| !p.networks.is_empty());
+        let networks: Vec<_> = with_networks.map(|p| (p.node.key, &p.networks)).collect();
+        let gateway_to: Vec<_> = mesh.gateway_to.iter().map(|a| a.network).collect();
+        short_id(&json!([self, special, networks, gateway_to]))
     }
 
     /// What has to be corrected, by the name of the value. libtelio wouldn't start with
@@ -254,7 +261,7 @@ fn merge(into: &mut Value, from: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::tests::{network, secret};
+    use crate::config::tests::{network, route, secret};
 
     fn overrides(value: Value) -> Overrides {
         serde_json::from_value(value).unwrap()
@@ -322,7 +329,7 @@ mod tests {
         let one = all.with(&overrides(json!({"log_level": "info"}))).unwrap();
         assert_eq!(one.log_level, LogLevel::Info);
         assert_eq!(one.features(), all.features());
-        assert_ne!(one.id(&[]), all.id(&[]));
+        assert_ne!(one.id(&mesh()), all.id(&mesh()));
         assert!(all.with(&overrides(json!({"log_level": "loud"}))).is_err());
     }
 
@@ -395,25 +402,48 @@ mod tests {
         assert!(problem.ends_with("at least 88"), "{problem}");
     }
 
+    fn mesh() -> Mesh {
+        network(&[1, 2, 3]).mesh_for(&secret(1).public()).unwrap()
+    }
+
     #[test]
     fn versions_can_be_told_apart() {
         let settings = Settings::default();
-        assert_eq!(settings.id(&[]), Settings::default().id(&[]));
-        assert_eq!(settings.id(&[]).len(), 16);
+        assert_eq!(settings.id(&mesh()), Settings::default().id(&mesh()));
+        assert_eq!(settings.id(&mesh()).len(), 16);
         let other = settings.with(&overrides(json!({"multicast": true})));
-        assert_ne!(other.unwrap().id(&[]), settings.id(&[]));
+        assert_ne!(other.unwrap().id(&mesh()), settings.id(&mesh()));
+        let more = network(&[1, 2, 3, 4]).mesh_for(&secret(1).public());
+        assert_eq!(
+            settings.id(&more.unwrap()),
+            settings.id(&mesh()),
+            "others may join"
+        );
     }
 
     #[test]
     fn versions_depend_on_what_is_set_for_pairs() {
         let settings = Settings::default();
         let with = |direct| {
-            let mut mesh = network(&[1, 2, 3]).mesh_for(&secret(1).public()).unwrap();
+            let mut mesh = mesh();
             mesh.peers[1].direct = direct;
-            settings.id(&mesh.peers)
+            settings.id(&mesh)
         };
-        assert_eq!(with(Direct::Busy), settings.id(&[]), "others may join");
-        assert_ne!(with(Direct::Always), settings.id(&[]));
+        assert_eq!(with(Direct::Busy), settings.id(&mesh()));
+        assert_ne!(with(Direct::Always), settings.id(&mesh()));
         assert_ne!(with(Direct::Always), with(Direct::Never));
+    }
+
+    #[test]
+    fn versions_depend_on_networks_behind_nodes() {
+        let with = |gateway| {
+            let mut network = network(&[1, 2, 3]);
+            network.routes = vec![route("192.168.1.0/24", gateway, None)];
+            let mesh = network.mesh_for(&secret(1).public()).unwrap();
+            Settings::default().id(&mesh)
+        };
+        let ids = [with(1), with(2), with(3), Settings::default().id(&mesh())];
+        let different: std::collections::BTreeSet<_> = ids.iter().collect();
+        assert_eq!(different.len(), 4);
     }
 }

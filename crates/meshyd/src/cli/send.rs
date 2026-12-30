@@ -254,7 +254,7 @@ fn percent(sent: u64, size: u64) -> u64 {
 
 fn status(socket: &SocketPath) -> Result<Status, Cause> {
     match ask(socket, &Request::Status)? {
-        Response::Status(status) => Ok(status),
+        Response::Status(status) => Ok(*status),
         other => Err(unexpected(other)),
     }
 }

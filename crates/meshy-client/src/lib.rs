@@ -9,7 +9,7 @@ mod session;
 mod state;
 
 pub use filter::LogFilter;
-pub use http::HttpHub;
+pub use http::{HttpHub, Outside};
 pub use reports::{log_panics, Reports};
 pub use session::{join, leave, Session, NOT_JOINED};
 pub use state::{FileError, State};

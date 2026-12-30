@@ -238,7 +238,11 @@ where
             _ = tick.tick() => Event::Wake(Trigger::Tick),
         };
         match event {
-            Event::Request(wanted, reply) => {
+            Event::Request(mut wanted, reply) => {
+                let bad = wanted.mesh.drop_bad_networks();
+                if !bad.is_empty() {
+                    warn!(?bad, "ignoring networks that aren't private");
+                }
                 debug!(mesh = ?wanted.mesh, "new network requested");
                 engine.wanted = Some(*wanted);
                 engine.consolidate(Trigger::Requested).await;
@@ -490,6 +494,7 @@ where
                 key: peer.node.key,
                 link: seen.map(|p| p.link).unwrap_or_default(),
                 endpoint: seen.and_then(|p| p.endpoint),
+                networks: peer.networks.clone(),
             }
         });
         Some(Status {
@@ -503,6 +508,8 @@ where
             // Not known here
             services: vec![],
             providers: vec![],
+            gateway_to: mesh.gateway_to.clone(),
+            networks: self.os.networks(),
             problems: self.problems.clone(),
         })
     }

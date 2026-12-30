@@ -5,7 +5,8 @@ use tokio::task::JoinHandle;
 use tokio::time::sleep;
 
 use super::*;
-use crate::config::tests::{network, secret};
+use crate::config::tests::{net, network, route, secret};
+use crate::os::{Gateway, Networks};
 use crate::traffic::Bytes;
 use crate::transport::Peer;
 
@@ -26,6 +27,15 @@ struct World {
 pub struct Fake(Arc<Mutex<World>>);
 
 impl Fake {
+    /// What it always says about networks
+    pub const NETWORKS: Networks = Networks {
+        hidden: vec![],
+        gateway: Some(Gateway {
+            unknown: vec![],
+            problem: None,
+        }),
+    };
+
     fn with<R>(&self, f: impl FnOnce(&mut World) -> R) -> R {
         f(&mut self.0.lock().unwrap())
     }
@@ -132,6 +142,9 @@ impl Os for Fake {
     fn describe(&self) -> String {
         "fake".into()
     }
+    fn networks(&self) -> Networks {
+        Self::NETWORKS.clone()
+    }
 }
 
 pub fn spawn() -> (Handle, Fake, JoinHandle<()>) {
@@ -204,6 +217,25 @@ async fn a_request_brings_everything_up_in_order() {
         fake.log(),
         ["open", "start 1", "mesh n2,n3", "system 100.64.1.1"]
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_status_has_the_networks_that_can_be_used() {
+    let (handle, _fake, _task) = spawn();
+    let mut network = network(&[1, 2]);
+    network.routes = vec![
+        route("192.168.1.0/24", 2, None),
+        route("8.8.8.0/24", 2, None),
+        route("10.0.0.0/8", 1, None),
+    ];
+    let mesh = network.mesh_for(&secret(1).public()).unwrap();
+    let features = Settings::default().features();
+    handle.request(secret(1), mesh, features).await.unwrap();
+    let status = handle.status().await.unwrap().unwrap();
+    assert_eq!(status.peers[0].networks, [net("192.168.1.0/24")]);
+    assert_eq!(status.gateway_to[0].network, net("10.0.0.0/8"));
+    assert_eq!(status.gateway_to[0].from, [status.peers[0].ip]);
+    assert_eq!(status.networks, Fake::NETWORKS);
 }
 
 #[tokio::test(start_paused = true)]

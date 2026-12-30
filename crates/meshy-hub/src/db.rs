@@ -99,6 +99,25 @@ const SCHEMA: &[&str] = &[
     -- To notice that a member offers something else now
     ALTER TABLE members ADD COLUMN offers_id TEXT;
 ",
+    "
+    -- Networks behind members. The number of one that is gone isn't used again.
+    CREATE TABLE routes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        network TEXT NOT NULL,
+        gateway INTEGER NOT NULL REFERENCES members (id) ON DELETE CASCADE,
+        -- Otherwise for those in route_devices, which may be none
+        for_all INTEGER NOT NULL
+    ) STRICT;
+
+    CREATE TABLE route_devices (
+        route INTEGER NOT NULL REFERENCES routes (id) ON DELETE CASCADE,
+        member INTEGER NOT NULL REFERENCES members (id) ON DELETE CASCADE,
+        PRIMARY KEY (route, member)
+    ) STRICT, WITHOUT ROWID;
+
+    -- Whether it can be a gateway, as it said last
+    ALTER TABLE members ADD COLUMN can_route INTEGER NOT NULL DEFAULT FALSE;
+",
 ];
 
 /// Creates the database if there is none, and brings an older one up to date

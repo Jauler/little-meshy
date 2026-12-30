@@ -33,8 +33,8 @@ is announced between nodes over the mesh, because we can't extend Nord's side.
 - **Being a member gives no access by itself.** LAN access, files, clipboard and terminal are
   each allowed by the admin on the hub, and devices follow it, see
   [hub.md](hub.md#services). Until 2026-12-30 the plan was to allow them on each device.
-- **Accept only announced subnets that are allowed for that peer** on the hub.
-  Otherwise any member could attract our traffic by announcing a network.
+- **Nodes don't announce networks behind them.** Only the admin adds them, on the hub, or any
+  member could attract our traffic. See [lan-routing.md](lan-routing.md#the-routing-table).
 
 ## If it's Nord: the 10-device limit
 

@@ -25,7 +25,8 @@ use axum::{Json, Router};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use hyper::upgrade::OnUpgrade;
 use hyper_util::rt::TokioIo;
-use meshy_core::config::{self, Direct, Mesh, Node};
+use ipnet::Ipv4Net;
+use meshy_core::config::{self, Direct, Node, Route};
 use meshy_core::hub::{authenticate, Current, Invite, InviteSecret, Join, Problem, Report};
 use meshy_core::keys::{PublicKey, SecretKey};
 use meshy_core::services::{
@@ -41,6 +42,7 @@ use tracing::{debug, error, info};
 use crate::links::{Links, Reported};
 use crate::qr;
 use crate::relay::{End, Relay};
+use crate::store::{parse_network, RouteId};
 use crate::store::{Entry, History, OpenInvite, PairTraffic, Refused, Store, Time, KEEP_HOURS};
 
 /// Most requests don't come close to this size
@@ -218,11 +220,51 @@ pub struct MemberInfo {
     /// while there is traffic. It's always the same at the other end.
     #[cfg_attr(test, ts(type = "Record<string, Direct>"))]
     pub direct: BTreeMap<PublicKey, Direct>,
-    /// Counts for `overrides` and `direct`
+    /// Counts for `overrides`, `direct` and routes
     pub applied: SettingsUse,
     /// `None` if it hasn't said since the hub started
     pub links: Option<Links>,
     pub services: Vec<MemberService>,
+    /// Whether others can reach networks through it
+    pub can_route: bool,
+}
+
+/// A network behind a device, for the admin
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct RouteInfo {
+    #[cfg_attr(test, ts(type = "number"))]
+    pub id: RouteId,
+    #[cfg_attr(test, ts(type = "string"))]
+    pub network: Ipv4Net,
+    #[cfg_attr(test, ts(type = "string"))]
+    pub gateway: PublicKey,
+    /// `None` for all, also those that join later
+    #[cfg_attr(test, ts(type = "string[] | null"))]
+    pub devices: Option<Vec<PublicKey>>,
+    /// The gateway has no route to it, except the one to the internet
+    pub unknown: bool,
+    /// Why the gateway lets nobody through
+    pub problem: Option<String>,
+    /// Devices that don't use it, as they have routes of their own, by their keys. Those
+    /// routes may be for only a part of the network.
+    #[cfg_attr(test, ts(type = "Record<string, string[]>"))]
+    pub hidden: BTreeMap<PublicKey, Vec<Ipv4Net>>,
+}
+
+/// What the admin wants of a route
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct RouteChoice {
+    /// Or a single address
+    pub network: String,
+    #[cfg_attr(test, ts(type = "string"))]
+    pub gateway: PublicKey,
+    /// `None` for all. Not optional, as forgetting it would let everyone in.
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[cfg_attr(test, ts(type = "string[] | null"))]
+    pub devices: Option<Vec<PublicKey>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -302,12 +344,15 @@ impl From<Refused> for Failure {
             | Refused::BadSettings(_)
             | Refused::SameDevice
             | Refused::BadService(_)
+            | Refused::BadRoute(_)
             | Refused::BadTraffic => StatusCode::BAD_REQUEST,
             Refused::UnknownInvite => StatusCode::FORBIDDEN,
-            Refused::NotFound => StatusCode::NOT_FOUND,
+            Refused::NotFound | Refused::NoRoute => StatusCode::NOT_FOUND,
             Refused::NameTaken(_)
             | Refused::NoAddress
             | Refused::AlreadyMember
+            | Refused::NoGateway(_)
+            | Refused::RouteTaken { .. }
             | Refused::NotOffered(_) => StatusCode::CONFLICT,
             Refused::InviteOver => StatusCode::GONE,
             Refused::Storage(error) => {
@@ -466,7 +511,11 @@ async fn report(
     only_itself(&caller, &key)?;
     let report = read(body)?;
     debug!(key = %caller, ?report, "a member reported");
-    hub.store().set_contacts(&caller, &report.services)?;
+    {
+        let mut store = hub.store();
+        store.set_contacts(&caller, &report.services)?;
+        store.set_can_route(&caller, report.networks.gateway.is_some())?;
+    }
     let before = hub.reports().insert(caller, report.clone());
     if let Some(problem) = report
         .problem
@@ -561,7 +610,7 @@ async fn network(
         let settings = store.settings_of(&member)?;
         let (services, run) = wanted(&store.services()?, &caller);
         Current {
-            settings_id: settings.id(&mesh.peers),
+            settings_id: settings.id(&mesh),
             mesh,
             settings,
             services,
@@ -610,6 +659,8 @@ pub fn admin_routes(prefix: &str) -> Router<Arc<Hub>> {
         .route(&at("members/{key}/services/{name}"), put(choose_service))
         .route(&at("traffic"), get(traffic))
         .route(&at("traffic/pairs"), get(traffic_of_pairs))
+        .route(&at("routes"), get(list_routes).post(add_route))
+        .route(&at("routes/{id}"), put(change_route).delete(remove_route))
         .route(&at("settings"), settings)
         .route(&at("settings/check"), post(check_settings))
         .route(&at("invites"), get(list_invites).post(create_invite))
@@ -775,9 +826,9 @@ async fn list_members(State(hub): Shared) -> Result<Json<Vec<MemberInfo>>, Failu
     let network = store.network(&hub.relay_address)?;
     let members = store.members()?.into_iter().map(|(member, last_seen)| {
         let mesh = network.mesh_for(&member.key);
-        let Mesh { peers, .. } = mesh.map_err(|_| Refused::NotFound)?;
-        let wanted = store.settings_of(&member)?.id(&peers);
-        let special = peers.iter().filter(|p| p.direct != Direct::default());
+        let mesh = mesh.map_err(|_| Refused::NotFound)?;
+        let wanted = store.settings_of(&member)?.id(&mesh);
+        let special = mesh.peers.iter().filter(|p| p.direct != Direct::default());
         let report = reports.get(&member.key);
         let services = services.iter().filter(|e| e.member == member.key);
         // Without an offer, only a choice that waits for it matters
@@ -795,10 +846,81 @@ async fn list_members(State(hub): Shared) -> Result<Json<Vec<MemberInfo>>, Failu
             direct: special.map(|p| (p.node.key, p.direct)).collect(),
             applied: applied(report, &wanted),
             links: links.get(&member.key).map(|r| r.links.clone()),
+            can_route: store.can_route(&member.key)?,
         })
     });
     let members: Result<_, Failure> = members.collect();
     Ok(Json(members?))
+}
+
+fn route_info(hub: &Hub, id: RouteId, route: Route) -> RouteInfo {
+    let reports = hub.reports();
+    let gateway = reports.get(&route.gateway);
+    let gateway = gateway.and_then(|r| r.networks.gateway.as_ref());
+    let affected = reports.iter().filter(|(key, _)| route.applies_to(key));
+    let hidden = affected.filter_map(|(key, report)| {
+        let hidden = report.networks.hidden.iter();
+        let by: Vec<_> = hidden
+            .filter(|h| h.network == route.network)
+            .map(|h| h.by)
+            .collect();
+        (!by.is_empty()).then_some((*key, by))
+    });
+    RouteInfo {
+        id,
+        unknown: gateway.is_some_and(|g| g.unknown.contains(&route.network)),
+        problem: gateway.and_then(|g| g.problem.clone()),
+        hidden: hidden.collect(),
+        network: route.network,
+        gateway: route.gateway,
+        devices: route.devices,
+    }
+}
+
+fn read_route(body: Result<Json<RouteChoice>, JsonRejection>) -> Result<Route, Failure> {
+    let choice = read(body)?;
+    Ok(Route {
+        network: parse_network(&choice.network)?,
+        gateway: choice.gateway,
+        devices: choice.devices,
+    })
+}
+
+async fn list_routes(State(hub): Shared) -> Result<Json<Vec<RouteInfo>>, Failure> {
+    let routes = hub.store().routes()?.into_iter();
+    let routes = routes.map(|(id, route)| route_info(&hub, id, route));
+    Ok(Json(routes.collect()))
+}
+
+async fn add_route(
+    State(hub): Shared,
+    body: Result<Json<RouteChoice>, JsonRejection>,
+) -> Result<impl IntoResponse, Failure> {
+    let route = read_route(body)?;
+    let (id, route) = hub.store().add_route(route)?;
+    let (network, gateway) = (route.network, route.gateway);
+    info!(id, %network, %gateway, devices = ?route.devices, "new route");
+    let location = format!("/v1/routes/{id}");
+    let route = Json(route_info(&hub, id, route));
+    Ok((StatusCode::CREATED, [(LOCATION, location)], route))
+}
+
+async fn change_route(
+    State(hub): Shared,
+    Path(id): Path<RouteId>,
+    body: Result<Json<RouteChoice>, JsonRejection>,
+) -> Result<StatusCode, Failure> {
+    let route = read_route(body)?;
+    let route = hub.store().change_route(id, route)?;
+    let (network, gateway) = (route.network, route.gateway);
+    info!(id, %network, %gateway, devices = ?route.devices, "changed a route");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn remove_route(State(hub): Shared, Path(id): Path<RouteId>) -> Result<StatusCode, Failure> {
+    let route = hub.store().remove_route(id)?;
+    info!(id, network = %route.network, gateway = %route.gateway, "removed a route");
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Debug, Deserialize)]

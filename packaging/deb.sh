@@ -74,10 +74,11 @@ install -Ds --strip-program="$strip" -m 755 -t "$root/usr/bin" "$built/meshyd" "
 install -d -m 755 "$root/etc/meshy"
 install -D -m 644 -t "$root/usr/share/file-manager/actions" packaging/meshy-send.desktop
 cp packaging/meshyd.service "$work"
-# Who is in it may use meshy without root. Not recommended packages, but suggested ones, or a
-# server would get a desktop's libraries.
+# Who is in it may use meshy without root. What only a desktop needs is suggested and not
+# recommended, or a server would get its libraries.
 setup='getent group meshy > /dev/null || groupadd --system meshy'
 package meshyd "" <<'C'
+Recommends: nftables
 Suggests: libnotify-bin, zenity
 Description: little-meshy, a peer-to-peer mesh VPN for personal use
  The daemon meshyd and the command line tool meshy.

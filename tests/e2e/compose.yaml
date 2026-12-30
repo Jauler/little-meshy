@@ -8,6 +8,8 @@ x-node: &node
   stop_grace_period: 1s
   cap_add: [NET_ADMIN]
   devices: [/dev/net/tun]
+  # A gateway has to turn on forwarding, which Docker and AppArmor forbid otherwise
+  security_opt: [systempaths=unconfined, apparmor=unconfined]
   volumes:
     - build-cache:/cache:ro
   environment: { RUST_BACKTRACE: "1" }
@@ -22,6 +24,9 @@ services:
   kernel2: *node
   neptun1: *node
   neptun2: *node
+  # Not in the mesh. test_routes.py connects a node to the network of each.
+  printer1: { <<: *node, networks: [home1] }
+  printer2: { <<: *node, networks: [home2] }
   # Only with ./dev e2e --android
   phone:
     profiles: [android]
@@ -45,6 +50,9 @@ networks:
     driver_opts: { com.docker.network.bridge.enable_ip_masquerade: "false" }
     # Automatic addresses stay clear of the fixed one
     ipam: { config: [{ subnet: 10.77.0.0/24, ip_range: 10.77.0.128/25 }] }
+
+  home1: { ipam: { config: [{ subnet: 10.79.1.0/24 }] } }
+  home2: { ipam: { config: [{ subnet: 10.79.2.0/24 }] } }
 
 volumes:
   build-cache: { external: true, name: "${MESHY_CACHE:-meshy-build-cache}" }

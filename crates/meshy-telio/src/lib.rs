@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 use telio_core::device::{AdapterType, Device, DeviceConfig};
+use telio_core::telio_model::config::Config;
 use telio_core::telio_model::event::Event;
 use telio_core::telio_model::features::Features;
 pub use telio_core::telio_sockets::{native::NativeSocket, Protector};
@@ -113,8 +114,7 @@ impl Transport for Telio {
 
     async fn apply(&mut self, mesh: &Mesh) -> Result<(), Cause> {
         let config = convert::config(mesh);
-        self.call(move |w| Ok(w.device()?.set_config(&Some(config))?))
-            .await?
+        self.call(move |w| w.apply(config)).await?
     }
 
     async fn links(&mut self) -> Result<Links, Cause> {
@@ -190,6 +190,17 @@ impl Worker {
         Ok(())
     }
 
+    /// libtelio changes its peers one by one, in any order. If two of them had the same network
+    /// in between, its WireGuard would end for good. So networks are taken away first.
+    fn apply(&self, config: Config) -> Result<(), Cause> {
+        let device = self.device()?;
+        if let Some(first) = convert::without_moved(&config, &device.external_nodes()?) {
+            debug!("networks move to other peers, taking them away first");
+            device.set_config(&Some(first))?;
+        }
+        Ok(device.set_config(&Some(config))?)
+    }
+
     fn stop(&mut self) {
         let Some(mut device) = self.device.take() else {
             return;
@@ -199,5 +210,53 @@ impl Worker {
         if let Err(error) = device.try_shutdown_art(STOP_TIMEOUT) {
             warn!(%error, "libtelio's runtime didn't stop");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use meshy_core::config::{Direct, MeshPeer, Node};
+    use meshy_core::settings::Settings;
+
+    use super::*;
+
+    fn node(n: u8, key: &SecretKey) -> Node {
+        Node {
+            name: format!("n{n}"),
+            ip: [100, 64, 1, n].into(),
+            key: key.public(),
+        }
+    }
+
+    /// See doc/past_bugs/moved-networks.md
+    #[tokio::test]
+    async fn networks_can_move_to_other_peers() {
+        let [us, a, b] = [(); 3].map(|()| SecretKey::generate().unwrap());
+        let mesh = |networks: [&[&str]; 2]| Mesh {
+            node: node(1, &us),
+            peers: [(2, &a), (3, &b)]
+                .into_iter()
+                .zip(networks)
+                .map(|((n, key), networks)| MeshPeer {
+                    node: node(n, key),
+                    direct: Direct::Busy,
+                    networks: networks.iter().map(|n| n.parse().unwrap()).collect(),
+                })
+                .collect(),
+            relays: vec![],
+            gateway_to: vec![],
+        };
+
+        let mut telio = Telio::new(|| {}, None).unwrap();
+        let features = Settings::default().features();
+        let tunnel = Tunnel::Neptun("swap0".into());
+        telio.start(&us, &features, tunnel).await.unwrap();
+        let (one, two) = ("192.168.50.0/24", "192.168.60.0/24");
+        // Exchanging them fails in every order
+        for networks in [[&[one][..], &[two]], [&[two], &[one]], [&[], &[one, two]]] {
+            telio.apply(&mesh(networks)).await.unwrap();
+            assert_eq!(telio.links().await.unwrap().peers.len(), 2);
+        }
+        telio.stop().await;
     }
 }

@@ -169,6 +169,19 @@ The hub's part of [services.md](services.md). Types in `meshy_core::services`, s
 - **Only what differs from the suggestion is stored of the rules,** so an update can improve it.
 - The list says where a service should run, not that it can be reached. Who uses it has to cope.
 
+## Routes
+
+Networks behind devices, and who may use them: `store/routes.rs`. The rules and their reasons are in
+[lan-routing.md](lan-routing.md#the-routing-table).
+
+- They arrive with the network. `Settings::id` includes them, so the page knows when. That doesn't
+  cover who may use a network, or every new member would make a gateway look outdated.
+- A device reports which networks it reaches by itself, and a gateway which ones it has no route to
+  and why it fails. The page shows it with the route.
+- The numbers of removed routes aren't used again, or a page that is still open could change
+  another one.
+- Devices with an older version ignore routes and can't be gateways. So update the hub first.
+
 ## The web page
 
 React and TypeScript in `crates/meshy-hub/web`, built by `./dev web` and included in the

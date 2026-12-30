@@ -1,7 +1,7 @@
 # LAN routing
 
-How a node reaches LANs behind other nodes, what we changed in libtelio for it,
-and what our own code (not written yet) must do for it to work.
+How a node reaches LANs behind other nodes: what we changed in libtelio for it, the
+routing table on the hub, and what clients and gateways do.
 
 Base: libtelio v8.1.3. Our changes are on the submodule's `meshy` branch.
 
@@ -10,7 +10,7 @@ Base: libtelio v8.1.3. Our changes are on the submodule's `meshy` branch.
 In the examples node `a` wants to reach `192.168.71.0/24`, which is behind node `b`.
 
 - **Client**: the node that wants to reach the LAN (`a`).
-- **Router**: the node attached to the LAN (`b`).
+- **Router** or **gateway**: the node that passes packets on to the LAN (`b`).
 - **Allowed IPs**: WireGuard's per-peer network list. For outgoing packets it
   selects the peer; for incoming ones it restricts the source addresses that peer
   may use. A network can belong to only one peer.
@@ -65,8 +65,7 @@ Set the field on the **client**, on the entry for the router:
 The router's libtelio config needs nothing. The router accepts the packets because
 their source is the client's mesh IP, which is already in the client's allowed IPs.
 
-Nord's API has no such field, so core has to merge the subnets into the peer map. Nodes
-announce them to each other, see [membership.md](membership.md).
+Our hub sends them with each peer.
 
 ### Rules
 
@@ -87,15 +86,36 @@ reports, and rewrites those that differ. NepTUN reports allowed IPs sorted, whil
 ours are in config order. A peer with several subnets was therefore rewritten every
 5 seconds, forever. It still worked, so only the `Peer updated` log line showed it.
 
-## What our code must do
+## The routing table
 
-Core decides which subnets are routed and who may reach them. The OS layer applies it,
-see [architecture.md](architecture.md).
+The hub has one table for the whole mesh, on the page "Routes". An entry is a private network or
+a single address, its gateway, and the devices it applies to: all, or chosen ones.
 
-libtelio only configures WireGuard. It does not add routes, enable forwarding, or
-restrict access.
+- **For a device, entries that don't apply to it don't exist.** It isn't told about them, and the
+  gateway drops its traffic. Everyone else gets `networks` per peer, the gateway gets
+  `gateway_to` with the addresses of those who may (`config.rs` in core).
+- **The most specific entry wins, even while its gateway is off** (decided by the project owner).
+  The table is the truth, so there is no going back to a less specific one.
+- **The same network can be there several times, but not twice for one device.** So two homes can
+  both use `192.168.1.0/24`. The hub refuses a change that breaks this (`store/routes.rs`). An
+  entry for all is therefore the only one for its network.
+- **An entry whose last chosen device was removed applies to none, not to all.**
+- Only networks inside `10.0.0.0/8`, `172.16.0.0/12` and `192.168.0.0/16`. The hub checks it, and
+  every device again: one bad entry makes libtelio skip the whole peer, and a hub taken over by
+  someone can't turn a gateway into a way to the internet.
+- **Whoever gets into the hub or its web page can open the private networks of every Linux
+  device**, like they can turn on services ([hub.md](hub.md#services)).
+- Devices say whether they can be gateways (`Networks::gateway` in the report). The hub saves that,
+  as it matters while they are off too. Android can't.
 
-### Client: keep libtelio's own traffic out of the tunnel
+Rejected: **nodes announcing their own subnets**, because the admin would have to allow each one
+anyway. **Proxying single ports** instead of SNAT, because then ping, UDP and whole networks don't
+work; it's in `ideas.txt` for phones as gateways. **Routing without SNAT**, because then the router
+of each LAN needs a route back.
+
+## On the client
+
+### Keep libtelio's own traffic out of the tunnel
 
 **This is the easiest thing to get wrong.** Putting the LAN route in the main
 routing table breaks the connection to the router:
@@ -110,47 +130,86 @@ routing table breaks the connection to the router:
 In the log this looks like a peer endpoint inside `100.64.0.0/10`.
 
 libtelio marks its own sockets on Linux with `LIBTELIO_FWMARK` (11673110, in
-`telio-utils`) once `set_fwmark` is called on the device. Put our routes in a
-separate table which marked packets skip:
+`telio-utils`) once `set_fwmark` is called on the device. Our routes are in tables of their own
+which marked packets skip. On Android, `VpnService.protect` does the same.
 
-```sh
-ip addr add 100.64.1.1/32 dev tun7        # /32, so no mesh route lands in main
-ip route add 100.64.0.0/10 dev tun7 table 1000
-ip route add 192.168.71.0/24 dev tun7 table 1000
-ip rule add not fwmark 11673110 lookup 1000 priority 100
+**The connection to the hub is kept outside in the same way** (`Outside` in `meshy-client`). A route
+can lead to the hub's address too, and while its gateway is off, a device wouldn't hear that the
+route was changed. The hub has to be reachable without the mesh anyway, for joining.
+
+The E2E tests check it with a route to the network that the hub and the nodes' own addresses are
+in: on the phone, and on Linux behind a NAT, as elsewhere the node's own route wins.
+
+### On Linux, what the machine reaches by itself wins
+
+Otherwise a laptop at home would reach its own LAN through the mesh, and answers to others in the
+LAN would go into the tunnel, so nobody there could reach the laptop. It also counts for a table
+entry that is more specific than the local network. With an entry for `192.168.71.0/24`:
+
+```
+100: not fwmark 11673110 lookup 1000                                 the mesh addresses
+101: to 192.168.71.0/24 lookup main suppress_prefixlength 0          own routes, without the default one
+102: not fwmark 11673110 lookup 1001                                 the LANs behind nodes
 ```
 
-`nordvpnlite` does the same in `clis/nordvpnlite/src/interface.rs`, and also picks
-a free table and rule priority, which we should do too.
+- The kernel does it, so it's right at once when a laptop moves to another network.
+- **101 is only for the networks in the table.** For everything, it would change the order for
+  other programs that use routing rules on this machine, such as other VPNs.
+- Which entries a machine doesn't use because of that is in `meshy status` and on the page.
 
-Other platforms need their own way to do this. On Android it should be the
-`protect` callback passed to libtelio (`VpnService.protect`). Not tested.
+### On Android, the table wins
 
-### Router: forward and translate
+An app can't change that routes of a VPN come before those of the Wi-Fi. A phone at home therefore
+goes through the gateway, and not at all while that is off. Each change of the routes needs a new
+tunnel, which briefly interrupts connections.
 
-- Enable `net.ipv4.ip_forward`.
-- Masquerade traffic from `100.64.0.0/10` leaving through the LAN interface.
-  Otherwise LAN hosts reply to a mesh IP they have no route to.
+## On the gateway
 
-### Router: restrict access
+Everything is in `crates/meshyd/src/linux/gateway.rs`, and only there while an entry names the
+device. The firewall rules are one table, `ip meshyd`:
 
-**Nothing does this yet.** A client can put any subnet in its own config, and the
-router will forward it. The router has to decide who may reach what.
+- **Only the entry's devices get to the entry's network.** All else from the mesh is dropped. The
+  source address can be trusted, because WireGuard drops packets whose source isn't in the sending
+  peer's allowed IPs.
+- **Nobody gets from that network into the mesh**, except for answers. Clients have it in their
+  allowed IPs, so without this a printer could connect to them.
+- **It matches the direction of a connection, not "established"**, so removing an entry also ends
+  what is open.
+- **Ports that Docker publishes stay reachable over the mesh** (`ct status dnat`), and containers
+  can still connect into it. Both worked before a device became a gateway.
+- **SNAT**: the LAN sees the gateway's own address there, so nothing has to change in the LAN.
 
-Decision: use nftables on the router, matching source mesh IP and destination
-subnet, and dropping the rest. The source IP can be trusted, because WireGuard
-drops packets whose source isn't in the sending peer's allowed IPs.
+Not obvious:
+
+- **Forwarding is turned on per interface, never for all.** Docker sets its policy
+  to drop what isn't meant to be forwarded only when it turned the switch for all on itself, see its
+  [documentation](https://docs.docker.com/engine/network/packet-filtering-firewalls/). And turning
+  that off again would break Docker if it started after us. What we turned on is in the set
+  `forwarding` in our table, so that it's still known after a crash. These interfaces only forward
+  for the mesh, and are left alone once forwarding is on for all. `meshy0` has to be turned off
+  with them: it's the interface where a packet comes in that decides, so without our rules anyone
+  in the mesh could send packets into the gateway's networks.
+- **Docker drops what it doesn't know**, and accepting it in another table can't undo that. So we
+  also add rules to `DOCKER-USER`, the chain Docker leaves to others, marked with the comment
+  `meshyd`. Docker's new backend for nftables has no such chain, and by its documentation no such
+  policy either; not tested. Other firewalls that drop forwarded packets, such as ufw, need a rule by hand:
+  `ufw route allow in on meshy0`.
+- **It runs `nft` and `iptables`**, unlike everything else, which uses netlink. Crates
+  that write nftables rules through netlink exist (`nftnl` needs a C library, `nf_tables` is at 0.1,
+  `rustables` is written in Rust), but none was tried: it would be a lot of code instead of a short
+  script that anyone can read, and Docker's chain may be in either of two formats, so that needs
+  `iptables` anyway.
+- **To notice changes, it compares how `nft` shows the table with how it did right after setting
+  it.** There is no event for it, so repairs take up to 5 s. If someone flushes all rules, the
+  gateway doesn't check who gets through for that long.
+- `iptables` in Debian 12 says "incompatible" when the chain just doesn't exist.
+- **A gateway doesn't have to be in the network**, only to have a route to it. If that's just the
+  one to the internet, the page warns, as it's probably a mistake.
 
 Don't rely on `allow_peer_local_network_access` and the other `allow_*` peer flags.
 They are enforced by `libfirewall`, a closed library loaded at runtime that we
 decided not to use. Without it they are accepted and do nothing. Even with it, the
 LAN flag covers all private ranges and can't be limited to a subnet.
-
-### Client: already on that LAN
-
-The rule above has a higher priority than the main table, so a laptop at home would
-send traffic for its own LAN through the mesh. Our code has to notice this and
-skip the route. Not designed yet.
 
 ## Known limits
 
@@ -187,7 +246,11 @@ skip the route. Not designed yet.
   both LAN hosts had to answer, also with `b` as a partial exit node, and no
   `Peer updated` could be logged while idle.
 
-Not tested: real NATs, Nord's relays, IPv6, Android, Windows.
+- `tests/e2e/test_routes.py`: two homes with the same addresses, from kernel WireGuard, neptun and
+  the phone, directly and relayed, and everything above that can go wrong.
+
+Not tested: real NATs, Nord's relays, IPv6, Windows, a real phone, and a real Docker or ufw on the
+gateway.
 
 Run the relay tests together with another crate. `cargo test -p telio-relay` alone
 does not compile in v8.1.3, because of a missing dependency feature:

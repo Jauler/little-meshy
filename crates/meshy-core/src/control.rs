@@ -39,7 +39,7 @@ pub enum Request {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Response {
-    Status(Status),
+    Status(Box<Status>),
     /// How others see this device
     Joined(Node),
     Reported(Reported),

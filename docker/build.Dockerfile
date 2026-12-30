@@ -8,7 +8,7 @@ ENV HOME=/cache/home npm_config_update_notifier=false
 # bookworm, so the binaries also run on hosts with an older glibc
 FROM rust:1.98.1-bookworm AS linux
 RUN apt-get update -qq \
-    && apt-get install -y -qq --no-install-recommends protobuf-compiler iproute2 iputils-ping \
+    && apt-get install -y -qq --no-install-recommends protobuf-compiler iproute2 iputils-ping nftables iptables \
     && rm -rf /var/lib/apt/lists/*
 RUN rustup component add rustfmt clippy llvm-tools \
     && curl -fsSL https://github.com/taiki-e/cargo-llvm-cov/releases/download/v0.9.4/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz \

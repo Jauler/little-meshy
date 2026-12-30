@@ -4,7 +4,7 @@ use std::net::Ipv4Addr;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::sync::Arc;
 
-use meshy_core::os::{Applied, Os, OsState};
+use meshy_core::os::{Applied, Networks, Os, OsState};
 use meshy_core::Cause;
 use meshy_telio::Tunnel;
 use tracing::debug;
@@ -24,7 +24,13 @@ fn settings(wanted: &OsState) -> TunnelSettings {
     };
     TunnelSettings {
         address: wanted.address.to_string(),
-        routes: wanted.routes.iter().map(route).collect(),
+        // Android always prefers these to its own network, so nothing is ever hidden
+        routes: wanted
+            .routes
+            .iter()
+            .chain(&wanted.networks)
+            .map(route)
+            .collect(),
         mtu: wanted.mtu,
     }
 }
@@ -67,6 +73,11 @@ impl Os for Android {
     fn describe(&self) -> String {
         "neptun".into()
     }
+
+    /// Only root could let others into networks
+    fn networks(&self) -> Networks {
+        Networks::default()
+    }
 }
 
 #[cfg(test)]
@@ -102,6 +113,8 @@ mod tests {
             key: [1; 32].into(),
             address: [100, 64, 1, last].into(),
             routes: vec![meshy_core::config::MESH_NET],
+            networks: vec![],
+            gateway_to: vec![],
             mtu: 1420,
         }
     }
@@ -116,11 +129,20 @@ mod tests {
         let other = android.apply(&wanted(2)).await.unwrap();
         assert!(matches!(other, Applied::NewTunnel(_)));
 
+        let with_network = OsState {
+            networks: vec!["192.168.50.0/24".parse().unwrap()],
+            ..wanted(2)
+        };
+        let other = android.apply(&with_network).await.unwrap();
+        assert!(matches!(other, Applied::NewTunnel(_)));
+
         let opened = fake.opened.lock().unwrap();
         let addresses: Vec<_> = opened.iter().map(|s| s.address.as_str()).collect();
-        assert_eq!(addresses, ["100.64.1.1", "100.64.1.2"]);
+        assert_eq!(addresses, ["100.64.1.1", "100.64.1.2", "100.64.1.2"]);
         assert_eq!(opened[0].routes[0].address, "100.64.0.0");
         assert_eq!(opened[0].routes[0].prefix, 10);
+        assert_eq!(opened[2].routes[1].address, "192.168.50.0");
+        assert_eq!(opened[2].routes[1].prefix, 24);
     }
 
     #[tokio::test]

@@ -349,6 +349,7 @@ mod tests {
     #[test]
     fn the_table_shows_members_and_invites() {
         let member = |name: &str, n: u8, last_seen| MemberInfo {
+            can_route: false,
             name: name.into(),
             ip: [100, 64, 1, n].into(),
             key: [n; 32].into(),
