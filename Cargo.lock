@@ -2034,6 +2034,7 @@ dependencies = [
  "ipnet",
  "meshy-client",
  "meshy-core",
+ "meshy-services",
  "meshy-telio",
  "thiserror 2.0.21",
  "tokio",
@@ -2113,6 +2114,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "meshy-services"
+version = "0.2.1"
+dependencies = [
+ "meshy-core",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "meshy-telio"
 version = "0.2.1"
 dependencies = [
@@ -2133,6 +2145,7 @@ dependencies = [
  "ipnet",
  "meshy-client",
  "meshy-core",
+ "meshy-services",
  "meshy-telio",
  "netlink-packet-core",
  "nix 0.31.3",

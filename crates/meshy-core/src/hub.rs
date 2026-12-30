@@ -25,7 +25,7 @@ use crate::config::Mesh;
 #[cfg(doc)]
 use crate::config::Node;
 use crate::keys::{PublicKey, SecretKey};
-use crate::services::{known, Run, Service, ServiceReport};
+use crate::services::{Run, Service, ServiceReport};
 use crate::settings::Settings;
 
 /// Bytes that must not get into logs. They are written as base64 that fits in URLs, and
@@ -259,11 +259,11 @@ pub struct Current {
     /// For the [`Report`]. Not calculated by the device, because an older one ignores
     /// settings it doesn't know yet.
     pub settings_id: String,
-    /// What is available in the network, whether or not it can be reached right now
-    #[serde(default, deserialize_with = "known")]
+    /// Services that others can use, whether or not they can be reached right now
+    #[serde(default)]
     pub services: Vec<Service>,
     /// What this device should run. Everything else should be off.
-    #[serde(default, deserialize_with = "known")]
+    #[serde(default)]
     pub run: Vec<Run>,
     /// Which offers of this device the hub has. If it's not the current ones, it wants them.
     #[serde(default)]
@@ -277,8 +277,8 @@ pub struct Report {
     pub settings: String,
     /// Why it couldn't use them. It keeps running with the ones before.
     pub problem: Option<String>,
-    /// All that it offers
-    #[serde(default, deserialize_with = "known")]
+    /// Those that aren't off
+    #[serde(default)]
     pub services: Vec<ServiceReport>,
 }
 

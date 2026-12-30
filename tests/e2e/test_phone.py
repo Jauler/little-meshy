@@ -104,3 +104,26 @@ def test_the_phone_treats_nodes_differently(phone, mesh, hub):
     for node in one_by_one((phone, mesh[0])):
         node.refresh()
     wait_until_direct(phone, mesh)
+
+
+def test_the_phone_runs_and_uses_a_service(phone, mesh, hub):
+    node = mesh[2]
+    hub.choose(phone, prefix="hello")
+    wait_until(lambda: hub.usage(phone) == "running", 20, "it runs on the phone")
+    node.refresh()
+    wait_until(lambda: phone.name in node.echo_contacts(), 10, "the node knows where")
+    port = node.echo_contacts()[phone.name]
+    assert node.ask(phone.ip, port, "hi") == f"hello {node.name}: hi"
+
+    phone.stop()
+    phone.start()
+    again = lambda: node.ask(phone.ip, port, "hi") == f"hello {node.name}: hi"
+    wait_until(again, 30, "it's back on the same port")
+
+    hub.choose(node)
+    phone.refresh()
+    wait_until(lambda: hub.usage(node) == "running", 20, "it moved to the node")
+    wait_until(lambda: hub.usage(phone) == "off", 20, "and is off on the phone")
+    port = node.echo_contacts()[node.name]
+    assert phone.ask(node.ip, port, "hi") == f"echo {phone.name}: hi"
+    hub.choose(node, enabled=False)

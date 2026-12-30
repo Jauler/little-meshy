@@ -5,6 +5,7 @@ use axum::body::{to_bytes, Body};
 use axum::extract::ConnectInfo;
 use axum::http::Method;
 use meshy_core::hub::authorization;
+use meshy_core::services::{Restart, RuleChoice, Rules};
 use meshy_core::status::Link;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
@@ -563,6 +564,7 @@ async fn a_choice_for_a_pair_reaches_both_devices() {
         let report = Report {
             settings: current.settings_id.clone(),
             problem: None,
+            services: vec![],
         };
         test.hub.reports().insert(phone.public(), report);
         assert_eq!(list().await[0].applied, expected);
@@ -700,9 +702,9 @@ async fn the_web_page_cannot_be_used_by_other_websites() {
 fn offers(id: &str) -> Value {
     let option = json!({"name": "max_gb", "label": "Storage limit", "kind": "number",
                         "min": 1, "max": 100, "default": 10});
+    // It's new to the hub, which doesn't know any
     json!({"id": id, "services": [
-        {"type": "logs", "port": 7410, "options": [option]},
-        {"type": "from the future"},
+        {"name": "logs", "title": "Log collector", "is_single": true, "options": [option]},
     ]})
 }
 
@@ -721,14 +723,22 @@ async fn an_offered_service_runs_when_the_admin_wants_it() {
     let on = json!({"enabled": true, "config": {"max_gb": 50}});
     let answer = test.admin(Method::PUT, &choice, Some(on)).await;
     assert_eq!(answer.status, 204);
+    let own = test.current(&server).await;
+    assert_eq!(own.services, [], "nobody knows yet how to reach it");
+    let ready = json!({"settings": "s", "problem": null, "services": [
+        {"name": "logs", "state": "running", "config_id": own.run[0].config_id,
+         "problem": null, "contact": {"port": 41233}}]});
+    let report = format!("{}/report", path(&server));
+    assert_eq!(test.put(&server, &report, ready).await.status, 204);
     let expected = [Service {
-        service: ServiceType::Logs,
+        name: "logs".parse().unwrap(),
         member: server.public(),
-        port: 7410,
+        contact: json!({"port": 41233}),
     }];
     let own = test.current(&server).await;
     assert_eq!(own.services, expected);
     assert_eq!(json!(own.run[0].config), json!({"max_gb": 50}));
+    assert_eq!(own.run[0].rules, Rules::default());
     let other = test.current(&phone).await;
     assert_eq!(other.services, expected);
     assert_eq!(other.run, [], "nobody else has to know the values");
@@ -748,7 +758,7 @@ async fn the_admin_sees_how_a_service_is_doing() {
     test.put(&server, &offer, offers("v1")).await;
     let usage = || async {
         let service = test.members().await.remove(0).services.remove(0);
-        (service.usage, service.summary)
+        (service.usage, service.status)
     };
     let choose = |enabled: bool| {
         let body = json!({"enabled": enabled, "config": {}});
@@ -760,8 +770,12 @@ async fn the_admin_sees_how_a_service_is_doing() {
         let (test, server) = (&test, &server);
         async move { assert_eq!(test.put(server, &path, body).await.status, 204) }
     };
-    let state = |id: Option<&str>, problem: Option<&str>| json!([{"type": "logs", "config_id": id, "problem": problem, "summary": "9 GB free"}]);
+    let state = |state: &str, id: &str, problem: Option<&str>| {
+        json!([{"name": "logs", "state": state, "config_id": id, "problem": problem,
+                "contact": null, "restarts": 2, "status": "9 GB free"}])
+    };
     let free = || "9 GB free".to_owned();
+    let problem = || "no".to_owned();
 
     assert_eq!(usage().await, (ServiceUse::Off, String::new()));
     choose(true).await;
@@ -769,22 +783,34 @@ async fn the_admin_sees_how_a_service_is_doing() {
     let id = test.current(&server).await.run.remove(0).config_id;
     report(json!([])).await;
     assert_eq!(usage().await, (ServiceUse::Waiting, String::new()));
-    report(state(None, None)).await;
-    assert_eq!(usage().await, (ServiceUse::Waiting, free()));
-    report(state(Some("older"), Some("no"))).await;
-    assert_eq!(usage().await, (ServiceUse::Waiting, free()));
-    report(state(Some(&id), None)).await;
-    assert_eq!(usage().await, (ServiceUse::Running, free()));
-    report(state(Some(&id), Some("no"))).await;
-    let failed = ServiceUse::Failed {
-        problem: "no".into(),
-    };
-    assert_eq!(usage().await, (failed, free()));
+    for (said, id, why, expected) in [
+        ("failed", "older", Some("no"), ServiceUse::Waiting),
+        ("starting", &id, None, ServiceUse::Starting),
+        ("running", &id, None, ServiceUse::Running),
+        (
+            "running",
+            &id,
+            Some("no"),
+            ServiceUse::Refused { problem: problem() },
+        ),
+        ("stopping", &id, None, ServiceUse::Waiting),
+        ("ended", &id, None, ServiceUse::Ended),
+        (
+            "failed",
+            &id,
+            Some("no"),
+            ServiceUse::Failed { problem: problem() },
+        ),
+    ] {
+        report(state(said, id, why)).await;
+        assert_eq!(usage().await, (expected, free()));
+    }
+    assert_eq!(test.members().await[0].services[0].restarts, 2);
 
     choose(false).await;
     assert_eq!(usage().await, (ServiceUse::Stopping, free()));
-    report(state(None, None)).await;
-    assert_eq!(usage().await, (ServiceUse::Off, free()));
+    report(json!([])).await;
+    assert_eq!(usage().await, (ServiceUse::Off, String::new()));
 
     choose(true).await;
     let nothing = json!({"id": "v2", "services": []});
@@ -803,14 +829,15 @@ async fn services_that_make_no_sense_are_refused() {
     test.put(&server, &offer, json!({"id": "v1"}))
         .await
         .failed(400);
-    let twice = json!({"type": "logs", "port": 1});
+    let twice = json!({"name": "logs", "title": "Logs"});
     let twice = json!({"id": "v1", "services": [twice, twice]});
     test.put(&server, &offer, twice).await.failed(400);
     test.put(&server, &offer, offers("v1")).await;
 
     let on = |config: Value| Some(json!({"enabled": true, "config": config}));
     for (whose, service, body, status) in [
-        (&server, "files", on(json!({})), 404),
+        (&server, "files", on(json!({})), 409),
+        (&server, "No%20name", on(json!({})), 404),
         (&server, "logs", on(json!({"max_gb": 101})), 400),
         (&server, "logs", Some(json!({"enabled": true})), 400),
         (&phone, "logs", on(json!({})), 409),
@@ -820,12 +847,17 @@ async fn services_that_make_no_sense_are_refused() {
         test.admin(Method::PUT, &path, body).await.failed(status);
     }
     assert_eq!(test.current(&phone).await.services, []);
-    let info: HubInfo = test.admin(Method::GET, "/v1/hub", None).await.json();
-    let logs = ServiceInfo {
-        service: ServiceType::Logs,
-        single: true,
-    };
-    assert_eq!(info.services, [logs]);
+
+    let rules = |rules: Value| Some(json!({"enabled": true, "config": {}, "rules": rules}));
+    let choice = format!("{offer}/logs");
+    for bad in [json!({"stop_secs": 0}), json!({"colour": 1})] {
+        let answer = test.admin(Method::PUT, &choice, rules(bad)).await;
+        answer.failed(400);
+    }
+    let good = rules(json!({"restart": "always"}));
+    assert_eq!(test.admin(Method::PUT, &choice, good).await.status, 204);
+    let rules = test.current(&server).await.run[0].rules;
+    assert_eq!(rules.restart, Restart::Always);
 }
 
 /// The web page is written against these types. Run with `UPDATE_TYPES=1` to write them.
@@ -844,15 +876,17 @@ fn the_web_page_knows_the_current_types() {
         Settings::decl(&config),
         Link::decl(&config),
         Bytes::decl(&config),
-        ServiceType::decl(&config),
-        ServiceInfo::decl(&config),
         HubInfo::decl(&config),
         SettingsUse::decl(&config),
         PeerLink::decl(&config),
         Links::decl(&config),
+        ServiceName::decl(&config),
         Choice::decl(&config),
         Kind::decl(&config),
         ServiceOption::decl(&config),
+        Restart::decl(&config),
+        Rules::decl(&config),
+        RuleChoice::decl(&config),
         Offer::decl(&config),
         ServiceUse::decl(&config),
         MemberService::decl(&config),

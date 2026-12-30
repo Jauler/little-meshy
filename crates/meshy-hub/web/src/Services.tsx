@@ -4,21 +4,33 @@ import { Choice } from "./SettingsForm";
 import type {
   MemberInfo,
   MemberService,
+  Offer,
+  Restart,
+  RuleChoice,
+  Rules,
   ServiceChoice,
-  ServiceInfo,
   ServiceOption,
-  ServiceType,
 } from "./types";
 
 type Props = { data: Data; refresh: () => Promise<void> };
 type Config = MemberService["config"];
 
-export const SERVICES: Record<ServiceType, { title: string; help: string }> = {
-  logs: {
-    title: "Log collector",
-    help: "Keeps the logs that devices send when a connection fails, to find the cause later.",
-  },
-};
+/** One kind of service, as the devices describe it */
+type Kind = { name: string; title: string; help: string; isSingle: boolean };
+
+/** The name is all that is left when no device describes it any more */
+export function kindOf(members: MemberInfo[], name: string): Kind {
+  const all = members.flatMap((m) => m.services);
+  const offer = all.find((s) => s.name === name && s.offer)?.offer;
+  const { title = name, help = "", is_single: isSingle = false } = offer ?? {};
+  return { name, title, help, isSingle };
+}
+
+function kinds(members: MemberInfo[]): Kind[] {
+  const names = new Set(members.flatMap((m) => m.services.map((s) => s.name)));
+  const all = [...names].map((name) => kindOf(members, name));
+  return all.sort((a, b) => a.title.localeCompare(b.title));
+}
 
 /** Whether it needs a look, and what is going on */
 export function usageText(member: MemberInfo, { usage }: MemberService): [boolean, string] {
@@ -30,6 +42,12 @@ export function usageText(member: MemberInfo, { usage }: MemberService): [boolea
       return [false, "On, but not heard from yet"];
     case "waiting":
       return [false, `Starts ${when}`];
+    case "starting":
+      return [false, "Starting"];
+    case "ended":
+      return [false, "Ended by itself"];
+    case "refused":
+      return [true, `Runs with the values from before: ${usage.problem}`];
     case "running":
       return [false, member.on_relay ? "Running" : "On, but the device is offline"];
     case "stopping":
@@ -41,7 +59,7 @@ export function usageText(member: MemberInfo, { usage }: MemberService): [boolea
   }
 }
 
-function choose(member: MemberInfo, service: ServiceType, choice: ServiceChoice) {
+function choose(member: MemberInfo, service: string, choice: ServiceChoice) {
   return request("PUT", `${memberPath(member.key)}/services/${service}`, choice);
 }
 
@@ -103,24 +121,102 @@ function Field(props: {
   }
 }
 
+const NO_RULES: RuleChoice = {
+  restart: null,
+  restart_every_hours: null,
+  wait_secs: null,
+  longest_wait_secs: null,
+  start_secs: null,
+  stop_secs: null,
+};
+
+const RESTARTS: [Restart, string][] = [
+  ["failure", "After a failure"],
+  ["always", "Always"],
+  ["never", "Never"],
+];
+
+const TIMES: { name: Exclude<keyof Rules, "restart">; label: string; help: string; unit: string; min: number; max: number }[] = [
+  { name: "restart_every_hours", label: "Also restart every", help: "0 means that it runs as long as it works.", unit: "hours", min: 0, max: 8760 },
+  { name: "wait_secs", label: "Wait before a restart", help: "Twice as long after each further failure.", unit: "seconds", min: 1, max: 86400 },
+  { name: "longest_wait_secs", label: "Longest wait", help: "", unit: "seconds", min: 1, max: 86400 },
+  { name: "start_secs", label: "Time to start", help: "Also for using new values. After that it counts as failed.", unit: "seconds", min: 1, max: 3600 },
+  { name: "stop_secs", label: "Time to stop", help: "After that it’s ended by force.", unit: "seconds", min: 1, max: 300 },
+];
+
+/** The service suggests these, and what is chosen here wins */
+function RuleFields(props: {
+  id: string;
+  defaults: Rules;
+  rules: RuleChoice;
+  set: (rules: RuleChoice) => void;
+}) {
+  const { id, defaults, rules, set } = props;
+  const change = <K extends keyof Rules>(name: K, value: Rules[K] | "") =>
+    set({ ...rules, [name]: value === defaults[name] ? null : value });
+  return (
+    <details>
+      <summary>Restarting</summary>
+      <div className="setting">
+        <div>
+          <strong>Restart it</strong>
+          <span className="help">“Always” is also when it ended without an error.</span>
+        </div>
+        <div className="control">
+          <Choice
+            label="Restart it"
+            value={rules.restart ?? defaults.restart}
+            options={RESTARTS}
+            pick={(value) => change("restart", value)}
+          />
+        </div>
+      </div>
+      {TIMES.map(({ name, label, help, unit, min, max }) => (
+        <div key={name} className="setting">
+          <div>
+            <label htmlFor={`${id}-${name}`}>{label}</label>
+            <span className="help">{help}</span>
+          </div>
+          <div className="control">
+            <div className="number">
+              <input
+                id={`${id}-${name}`}
+                type="number"
+                required
+                min={min}
+                max={max}
+                value={String(rules[name] ?? defaults[name])}
+                onChange={(e) => change(name, e.target.value === "" ? "" : Number(e.target.value))}
+              />
+              <span>{unit}</span>
+            </div>
+          </div>
+        </div>
+      ))}
+    </details>
+  );
+}
+
 /** Made from what the device says about its options */
 function Options(props: {
   member: MemberInfo;
   service: MemberService;
-  options: ServiceOption[];
+  offer: Offer;
   refresh: () => Promise<void>;
 }) {
-  const { member, service, options, refresh } = props;
-  const [edited, setEdited] = useState<Config | null>(null);
+  const { member, service, offer, refresh } = props;
+  const { options } = offer;
+  const [edited, setEdited] = useState<{ values: Config; rules: RuleChoice } | null>(null);
   const [failure, setFailure] = useState("");
   const usable = Object.entries(service.config).filter(([n]) => !service.unusable.includes(n));
-  const values: Config = edited ?? Object.fromEntries(usable);
+  const saved = { values: Object.fromEntries(usable) as Config, rules: service.rules };
+  const { values, rules } = edited ?? saved;
   const labels = service.unusable.map((n) => options.find((o) => o.name === n)?.label ?? n);
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
     try {
-      await choose(member, service.type, { enabled: service.enabled, config: values });
+      await choose(member, service.name, { enabled: service.enabled, config: values, rules });
       await refresh();
       setEdited(null);
       setFailure("");
@@ -128,11 +224,13 @@ function Options(props: {
       setFailure(message(e));
     }
   };
-  const edit = (config: Config) => {
-    setEdited(config);
+  const edit = (change: Partial<typeof saved>) => {
+    setEdited({ values, rules, ...change });
     setFailure("");
   };
-  const differs = options.some((o) => o.name in values && values[o.name] !== o.default);
+  const differs =
+    options.some((o) => o.name in values && values[o.name] !== o.default) ||
+    Object.values(rules).some((rule) => rule !== null);
   return (
     <form className="options" onSubmit={save}>
       {labels.length > 0 && (
@@ -143,7 +241,7 @@ function Options(props: {
       )}
       <div>
         {options.map((option) => {
-          const id = `o-${member.name}-${service.type}-${option.name}`;
+          const id = `o-${member.name}-${service.name}-${option.name}`;
           return (
             <div key={option.name} className="setting">
               <div>
@@ -159,13 +257,19 @@ function Options(props: {
                   id={id}
                   option={option}
                   value={values[option.name] ?? option.default}
-                  set={(value) => edit({ ...values, [option.name]: value })}
+                  set={(value) => edit({ values: { ...values, [option.name]: value } })}
                 />
               </div>
             </div>
           );
         })}
       </div>
+      <RuleFields
+        id={`r-${member.name}-${service.name}`}
+        defaults={offer.rules}
+        rules={rules}
+        set={(rules) => edit({ rules })}
+      />
       <div className="actions">
         <button type="submit" className="primary" disabled={!edited}>
           Save
@@ -176,7 +280,7 @@ function Options(props: {
           </button>
         )}
         {differs && (
-          <button type="button" className="text" onClick={() => edit({})}>
+          <button type="button" className="text" onClick={() => edit({ values: {}, rules: NO_RULES })}>
             Use the defaults
           </button>
         )}
@@ -194,21 +298,20 @@ function Options(props: {
 function Row(props: {
   heading: string;
   help?: string;
-  info: ServiceInfo;
+  kind: Kind;
   member: MemberInfo;
   service: MemberService;
   members: MemberInfo[];
   refresh: () => Promise<void>;
 }) {
-  const { heading, help, info, member, service, members, refresh } = props;
+  const { heading, help, kind, member, service, members, refresh } = props;
   const [open, setOpen] = useState(false);
   const [asking, setAsking] = useState(false);
   const [failure, setFailure] = useState("");
-  const { title } = SERVICES[service.type];
-  const options = service.offer?.options ?? [];
+  const { offer } = service;
   const [bad, text] = usageText(member, service);
-  const runsOn = (m: MemberInfo) => m.services.some((s) => s.type === service.type && s.enabled);
-  const other = info.single ? members.find((m) => m !== member && runsOn(m)) : undefined;
+  const runsOn = (m: MemberInfo) => m.services.some((s) => s.name === service.name && s.enabled);
+  const other = kind.isSingle ? members.find((m) => m !== member && runsOn(m)) : undefined;
 
   const turn = async (enabled: boolean) => {
     setAsking(false);
@@ -217,7 +320,7 @@ function Row(props: {
       Object.entries(service.config).filter(([name]) => !service.unusable.includes(name)),
     );
     try {
-      await choose(member, service.type, { enabled, config });
+      await choose(member, service.name, { enabled, config, rules: service.rules });
       await refresh();
       setFailure("");
     } catch (e) {
@@ -232,11 +335,13 @@ function Row(props: {
           {help && <span className="help">{help}</span>}
           <span className={bad ? "state wrong" : "state"}>
             {text}
-            {service.summary && `, ${service.summary}`}
+            {service.restarts > 0 &&
+              `, restarted ${service.restarts === 1 ? "once" : `${service.restarts} times`}`}
+            {service.status && `, ${service.status}`}
           </span>
         </div>
         <div className="actions">
-          {options.length > 0 && (
+          {offer && (
             <button
               type="button"
               className="text"
@@ -272,9 +377,9 @@ function Row(props: {
       {asking && other && (
         <div role="alert" className="note">
           <strong>
-            Move the {title.toLowerCase()} from {other.name} to {member.name}?
+            Move “{kind.title}” from {other.name} to {member.name}?
           </strong>{" "}
-          Only one device can do this. What {other.name} has collected so far stays there.
+          Only one device can do this. What {other.name} has stored for it stays there.
           <div className="actions">
             <button type="button" className="primary" onClick={() => turn(true)}>
               Move it
@@ -290,14 +395,15 @@ function Row(props: {
           {failure}
         </div>
       )}
-      {open && options.length > 0 && (
-        <Options member={member} service={service} options={options} refresh={refresh} />
+      {open && offer && (
+        <Options member={member} service={service} offer={offer} refresh={refresh} />
       )}
     </li>
   );
 }
 
-export function Services({ data: { hub, members }, refresh }: Props) {
+export function Services({ data: { members }, refresh }: Props) {
+  const all = kinds(members);
   return (
     <>
       <header>
@@ -307,66 +413,61 @@ export function Services({ data: { hub, members }, refresh }: Props) {
           what runs. Changes arrive when a device asks the hub next.
         </p>
       </header>
-      {hub.services.map((info) => {
-        const { title, help } = SERVICES[info.type];
-        const rows = members.flatMap((member) =>
-          member.services.filter((s) => s.type === info.type).map((service) => ({ member, service })),
-        );
-        return (
-          <section key={info.type} aria-labelledby={`service-${info.type}`}>
-            <div>
-              <h2 id={`service-${info.type}`}>{title}</h2>
-              <p className="help">
-                {help}
-                {info.single && " It runs on one device at a time."}
-              </p>
-            </div>
-            {rows.length > 0 ? (
-              <ul className="panel services">
-                {rows.map(({ member, service }) => (
+      {all.length === 0 && <div className="empty">No device offers any services yet.</div>}
+      {all.map((kind) => (
+        <section key={kind.name} aria-labelledby={`service-${kind.name}`}>
+          <div>
+            <h2 id={`service-${kind.name}`}>{kind.title}</h2>
+            <p className="help">
+              {kind.help}
+              {kind.isSingle && " It runs on one device at a time."}
+            </p>
+          </div>
+          <ul className="panel services">
+            {members.flatMap((member) =>
+              member.services
+                .filter((s) => s.name === kind.name)
+                .map((service) => (
                   <Row
                     key={member.key}
                     heading={member.name}
-                    info={info}
+                    kind={kind}
                     member={member}
                     service={service}
                     members={members}
                     refresh={refresh}
                   />
-                ))}
-              </ul>
-            ) : (
-              <div className="empty">No device offers this yet.</div>
+                )),
             )}
-          </section>
-        );
-      })}
+          </ul>
+        </section>
+      ))}
     </>
   );
 }
 
 export function DeviceServices({ data, member, refresh }: Props & { member: MemberInfo }) {
-  const { hub, members } = data;
-  const rows = hub.services.flatMap((info) =>
-    member.services.filter((s) => s.type === info.type).map((service) => ({ info, service })),
-  );
-  if (rows.length === 0) {
+  const { members } = data;
+  if (member.services.length === 0) {
     return <div className="empty">{member.name} doesn’t offer any services.</div>;
   }
   return (
     <ul className="panel services">
-      {rows.map(({ info, service }) => (
-        <Row
-          key={info.type}
-          heading={SERVICES[info.type].title}
-          help={SERVICES[info.type].help}
-          info={info}
-          member={member}
-          service={service}
-          members={members}
-          refresh={refresh}
-        />
-      ))}
+      {member.services.map((service) => {
+        const kind = kindOf(members, service.name);
+        return (
+          <Row
+            key={service.name}
+            heading={kind.title}
+            help={kind.help}
+            kind={kind}
+            member={member}
+            service={service}
+            members={members}
+            refresh={refresh}
+          />
+        );
+      })}
     </ul>
   );
 }

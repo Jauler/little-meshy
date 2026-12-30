@@ -65,6 +65,12 @@ class Container:
     def log(self):
         return self.run("cat /tmp/log", check=False).stdout
 
+    def ask(self, ip, port, text):
+        """One line to the echo service, and its answer. None if it can't be reached."""
+        answer = self.run(f"timeout 4 bash -c 'exec 3<>/dev/tcp/{ip}/{port} && echo {text} >&3 "
+                          "&& cat <&3'", check=False)
+        return answer.stdout.strip() if answer.returncode == 0 else None
+
     def kill(self, program, signal="TERM"):
         self.run(f"pkill -{signal} -x {program}", check=False)
         gone = lambda: self.run(f"pgrep -x {program}", check=False).returncode != 0
@@ -133,6 +139,20 @@ log = \"debug\"
         for a, b in combinations(nodes, 2):
             self.put(f"members/{self.key(a)}/direct/{self.key(b)}", {"direct": mode})
 
+    def choose(self, node, enabled=True, rules={}, **config):
+        """What a node does with the echo service"""
+        self.put(f"members/{self.key(node)}/services/echo",
+                 {"enabled": enabled, "config": config, "rules": rules})
+        node.refresh()
+
+    def service(self, node):
+        """What the web page shows about the echo service of a node, or None if it has none"""
+        services = self.member(node)["services"]
+        return next((s for s in services if s["name"] == "echo"), None)
+
+    def usage(self, node):
+        return (self.service(node) or {}).get("usage", {}).get("state")
+
     def applied(self, node):
         return self.member(node)["applied"]
 
@@ -158,7 +178,7 @@ class Node(Container):
 
     def start(self):
         adapter = self.name.rstrip("0123456789")
-        self.run(f"echo 'adapter = \"{adapter}\"' > /tmp/meshyd.toml")
+        self.run(f"printf 'adapter = \"{adapter}\"\ntest_services = true\n' > /tmp/meshyd.toml")
         log = "debug,telio=debug,neptun=info"
         self.run(f"meshyd --config /tmp/meshyd.toml --log {log} 2>> /tmp/log & sleep 0.1")
         answers = lambda: "isn't running" not in self.run("meshy status", check=False).stderr
@@ -193,6 +213,11 @@ class Node(Container):
     def pings(self, peer, count=3):
         command = f"ping -c {count} -i 0.2 -W 2 {peer.ip}"
         return self.run(command, check=False).returncode == 0
+
+    def echo_contacts(self):
+        """Where the echo service runs, as this node knows it: name of the node and port"""
+        providers = (self.status() or {}).get("providers", [])
+        return {p["member"]["name"]: p["contact"]["port"] for p in providers}
 
 
 class Phone(Node):
@@ -248,6 +273,10 @@ class Phone(Node):
         wait_until(lambda: read()[0].strip() == str(self.asked), 10, "the app tells its status")
         links = dict(line.split() for line in read()[1:] if line.strip())
         return links[peer.name].lower() if peer.name in links else None
+
+    def ask(self, ip, port, text):
+        answer = self.run(f"echo {text} | nc -w 4 {ip} {port}", check=False)
+        return answer.stdout.strip() if answer.returncode == 0 else None
 
     def open_screen(self):
         self.run(f"am start -n {self.APP}/lt.meshy.app.MainActivity")

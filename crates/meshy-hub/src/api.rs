@@ -28,7 +28,9 @@ use hyper_util::rt::TokioIo;
 use meshy_core::config::{self, Direct, Mesh, Node};
 use meshy_core::hub::{authenticate, Current, Invite, InviteSecret, Join, Problem, Report};
 use meshy_core::keys::{PublicKey, SecretKey};
-use meshy_core::services::{Config, Offer, Offers, Run, Service, ServiceType};
+use meshy_core::services::{
+    Config, Offer, Offers, RuleChoice, Run, Service, ServiceName, ServiceState,
+};
 use meshy_core::settings::{Overrides, Settings};
 use meshy_core::traffic::Traffic;
 use serde::{Deserialize, Serialize};
@@ -116,17 +118,6 @@ pub struct HubInfo {
     pub now: Time,
     #[cfg_attr(test, ts(type = "number"))]
     pub started_at: Time,
-    pub services: Vec<ServiceInfo>,
-}
-
-/// A service that this hub knows
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub struct ServiceInfo {
-    #[serde(rename = "type")]
-    pub service: ServiceType,
-    /// Choosing another device moves it there
-    pub single: bool,
 }
 
 /// Whether a member does what it should
@@ -137,9 +128,16 @@ pub enum ServiceUse {
     Off,
     /// Chosen, but it hasn't said anything since the hub started
     Unknown,
-    /// It doesn't run yet, or with other values
+    /// It hasn't tried yet, or not with these values
     Waiting,
+    Starting,
     Running,
+    /// It runs, but with the values from before
+    Refused {
+        problem: String,
+    },
+    /// By itself, without an error
+    Ended,
     /// Not wanted any more, but it may still run
     Stopping,
     Failed {
@@ -153,19 +151,21 @@ pub enum ServiceUse {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct MemberService {
-    #[serde(rename = "type")]
-    pub service: ServiceType,
+    pub name: ServiceName,
     /// `None` if the device doesn't offer it any more
     pub offer: Option<Offer>,
     pub enabled: bool,
     /// Where it differs from the defaults
     #[cfg_attr(test, ts(type = "Record<string, unknown>"))]
     pub config: Config,
+    pub rules: RuleChoice,
     /// Names of values that don't fit any more, so the defaults are used
     pub unusable: Vec<String>,
     pub usage: ServiceUse,
-    /// What the device says about it, may be empty
-    pub summary: String,
+    /// Since it was turned on
+    pub restarts: u32,
+    /// What it says about itself, may be empty
+    pub status: String,
 }
 
 /// What the admin wants of a service
@@ -177,6 +177,9 @@ pub struct ServiceChoice {
     /// Options that are missing get their default
     #[cfg_attr(test, ts(type = "Record<string, unknown>"))]
     pub config: Config,
+    /// What is missing is up to the service
+    #[serde(default)]
+    pub rules: RuleChoice,
 }
 
 /// Whether a member uses the settings it should
@@ -463,6 +466,7 @@ async fn report(
     only_itself(&caller, &key)?;
     let report = read(body)?;
     debug!(key = %caller, ?report, "a member reported");
+    hub.store().set_contacts(&caller, &report.services)?;
     let before = hub.reports().insert(caller, report.clone());
     if let Some(problem) = report
         .problem
@@ -500,22 +504,34 @@ async fn set_offers(
     only_itself(&caller, &key)?;
     let offers = read(body)?;
     hub.store().set_offers(&caller, &offers)?;
-    let services: Vec<_> = offers.services.iter().map(|o| o.service).collect();
+    let services: Vec<_> = offers.services.iter().map(|o| &o.name).collect();
+    let services = services.iter().map(|n| n.to_string()).collect::<Vec<_>>();
     info!(key = %caller, ?services, "a member offers services");
     debug!(?offers);
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Everything that members should offer, and what `caller` has to do for it
+fn run(entry: &Entry, offer: &Offer) -> Run {
+    let config = offer.complete(&entry.config);
+    Run::new(
+        entry.name.clone(),
+        config,
+        entry.rules.complete(offer.rules),
+    )
+}
+
+/// Everything that members can use, and what `caller` has to run
 fn wanted(entries: &[Entry], caller: &PublicKey) -> (Vec<Service>, Vec<Run>) {
     let wanted = entries.iter().filter_map(|e| Some((e, e.wanted()?)));
-    let services = wanted.clone().map(|(entry, offer)| Service {
-        service: entry.service,
-        member: entry.member,
-        port: offer.port,
+    let services = wanted.clone().filter_map(|(entry, _)| {
+        Some(Service {
+            name: entry.name.clone(),
+            member: entry.member,
+            contact: entry.contact.clone()?,
+        })
     });
     let own = wanted.filter(|(entry, _)| entry.member == *caller);
-    let run = own.map(|(entry, offer)| Run::new(entry.service, offer.complete(&entry.config)));
+    let run = own.map(|(entry, offer)| run(entry, offer));
     (services.collect(), run.collect())
 }
 
@@ -591,7 +607,7 @@ pub fn admin_routes(prefix: &str) -> Router<Arc<Hub>> {
         .route(&at("members/{key}"), delete(remove_member))
         .route(&at("members/{key}/settings"), put(set_overrides))
         .route(&at("members/{key}/direct/{other}"), put(set_direct))
-        .route(&at("members/{key}/services/{type}"), put(choose_service))
+        .route(&at("members/{key}/services/{name}"), put(choose_service))
         .route(&at("traffic"), get(traffic))
         .route(&at("traffic/pairs"), get(traffic_of_pairs))
         .route(&at("settings"), settings)
@@ -601,12 +617,7 @@ pub fn admin_routes(prefix: &str) -> Router<Arc<Hub>> {
 }
 
 async fn hub_info(State(hub): Shared) -> Json<HubInfo> {
-    let services = ServiceType::ALL.iter().map(|&service| ServiceInfo {
-        service,
-        single: service.is_single(),
-    });
     Json(HubInfo {
-        services: services.collect(),
         version: env!("CARGO_PKG_VERSION").into(),
         url: hub.url.clone(),
         now: (hub.now)(),
@@ -629,50 +640,60 @@ fn applied(report: Option<&Report>, wanted: &str) -> SettingsUse {
 }
 
 fn member_service(entry: &Entry, report: Option<&Report>) -> MemberService {
-    let said = report.and_then(|r| r.services.iter().find(|s| s.service == entry.service));
-    let runs = said.and_then(|s| s.config_id.as_ref());
-    let usage = match (entry.enabled, &entry.offer, said) {
-        (false, ..) if runs.is_some() => ServiceUse::Stopping,
-        (false, ..) => ServiceUse::Off,
-        (true, None, _) => ServiceUse::Gone,
-        (true, Some(_), None) if report.is_none() => ServiceUse::Unknown,
-        (true, Some(offer), said) => {
-            let run = Run::new(entry.service, offer.complete(&entry.config));
-            match said.and_then(|s| s.problem.clone()) {
-                _ if runs != Some(&run.config_id) => ServiceUse::Waiting,
-                Some(problem) => ServiceUse::Failed { problem },
-                None => ServiceUse::Running,
-            }
+    let said = report.and_then(|r| r.services.iter().find(|s| s.name == entry.name));
+    let usage = match (&entry.offer, said) {
+        (_, Some(_)) if !entry.enabled => ServiceUse::Stopping,
+        _ if !entry.enabled => ServiceUse::Off,
+        (None, _) => ServiceUse::Gone,
+        (Some(_), None) if report.is_none() => ServiceUse::Unknown,
+        (Some(_), None) => ServiceUse::Waiting,
+        (Some(offer), Some(said)) if said.config_id != run(entry, offer).config_id => {
+            ServiceUse::Waiting
         }
+        (Some(_), Some(said)) => match (said.state, said.problem.clone()) {
+            (ServiceState::Starting, _) => ServiceUse::Starting,
+            (ServiceState::Running, None) => ServiceUse::Running,
+            (ServiceState::Running, Some(problem)) => ServiceUse::Refused { problem },
+            (ServiceState::Stopping, _) => ServiceUse::Waiting,
+            (ServiceState::Failed, problem) => ServiceUse::Failed {
+                problem: problem.unwrap_or_default(),
+            },
+            (ServiceState::Ended, _) => ServiceUse::Ended,
+        },
     };
+    let unusable = entry.offer.as_ref().map(|o| o.unusable(&entry.config));
     MemberService {
-        service: entry.service,
+        name: entry.name.clone(),
         enabled: entry.enabled,
-        unusable: entry
-            .offer
-            .as_ref()
-            .map_or(vec![], |o| o.unusable(&entry.config)),
+        unusable: unusable.unwrap_or_default(),
         config: entry.config.clone(),
+        rules: entry.rules,
         offer: entry.offer.clone(),
         usage,
-        summary: said.map(|s| s.summary.clone()).unwrap_or_default(),
+        restarts: said.map_or(0, |s| s.restarts),
+        status: said.map(|s| s.status.clone()).unwrap_or_default(),
     }
 }
 
 async fn choose_service(
     State(hub): Shared,
-    Path((key, service)): Path<(String, String)>,
+    Path((key, name)): Path<(String, String)>,
     body: Result<Json<ServiceChoice>, JsonRejection>,
 ) -> Result<StatusCode, Failure> {
-    let service: ServiceType = service
+    let name: ServiceName = name
         .parse()
         .map_err(|e| Failure::new(StatusCode::NOT_FOUND, e))?;
-    let (key, ServiceChoice { enabled, config }) = (read_key(&key)?, read(body)?);
+    let key = read_key(&key)?;
+    let ServiceChoice {
+        enabled,
+        config,
+        rules,
+    } = read(body)?;
     let mut store = hub.store();
-    for other in store.choose_service(&key, service, enabled, config)? {
-        info!(key = %other, %service, "off, as only one device can do this");
+    for other in store.choose_service(&key, &name, enabled, config, rules)? {
+        info!(key = %other, service = %name, "off, as only one device can do this");
     }
-    info!(%key, %service, enabled, "the admin decided about a service");
+    info!(%key, service = %name, enabled, "the admin decided about a service");
     Ok(StatusCode::NO_CONTENT)
 }
 

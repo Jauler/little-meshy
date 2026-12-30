@@ -115,6 +115,7 @@ async fn a_member_asks_reports_and_leaves() {
         json(200, &current()),
         empty(204),
         empty(204),
+        empty(204),
         empty(304),
         empty(204),
     ];
@@ -129,6 +130,7 @@ async fn a_member_asks_reports_and_leaves() {
         run: 5,
         peers: vec![],
     };
+    hub.offers(&Offers::new(vec![])).await.unwrap();
     hub.traffic(&traffic).await.unwrap();
     assert!(
         hub.sender.is_some(),
@@ -147,6 +149,10 @@ async fn a_member_asks_reports_and_leaves() {
         server.lock().unwrap().requests,
         [
             "GET /v1/network Bearer".to_owned(),
+            format!(
+                "PUT {own}/services Bearer{{\"id\":\"{}\",\"services\":[]}}",
+                Offers::new(vec![]).id
+            ),
             format!("PUT {own}/traffic Bearer{{\"run\":5,\"peers\":[]}}"),
             format!(
                 "PUT {own}/report Bearer{{\"settings\":\"s1\",\"problem\":null,\"services\":[]}}"

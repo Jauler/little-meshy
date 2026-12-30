@@ -6,6 +6,8 @@ use std::net::{Ipv4Addr, SocketAddr};
 use serde::{Deserialize, Serialize};
 
 use crate::keys::PublicKey;
+use crate::manager::Provider;
+use crate::services::ServiceReport;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -53,6 +55,12 @@ pub struct Status {
     /// Why the newest settings aren't in use, but the ones before
     #[serde(default)]
     pub settings_problem: Option<String>,
+    /// Those of this device that are turned on
+    #[serde(default)]
+    pub services: Vec<ServiceReport>,
+    /// Who runs which services in the network, including this device
+    #[serde(default)]
+    pub providers: Vec<Provider>,
     /// What currently can't be done. It's retried until it works.
     pub problems: Vec<String>,
 }
@@ -86,6 +94,8 @@ mod tests {
                 endpoint: None,
             }],
             settings_problem: None,
+            services: vec![],
+            providers: vec![],
             problems: vec![],
         };
         assert!(status(true, Link::Offline).is_connected());

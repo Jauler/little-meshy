@@ -64,6 +64,9 @@ bury the rest. When a repeating condition starts or ends, log that at `debug` or
   in debug builds.
 - Put a consolidation run in a span that carries its trigger. Every line inside it then
   shows what caused it.
+- **Lines of a service are in the span `service{name=...}`,** which the service manager adds. To
+  see only one: `journalctl -u meshyd | grep 'service{name=logs'`. A task that a service starts
+  itself needs `.in_current_span()`, or its lines lose the name.
 - Log an error once, where it's handled. Pass it up with context elsewhere.
 - **Never log secrets** at any level: private keys, preshared keys, Nord tokens,
   `Authorization` headers. Don't print whole config or state structs that hold them.

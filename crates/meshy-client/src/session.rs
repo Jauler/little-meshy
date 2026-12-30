@@ -1,9 +1,12 @@
 //! Being a member: joining, leaving, and staying up to date in between.
 
+use std::sync::Arc;
+
 use meshy_core::config::Node;
 use meshy_core::engine::{Handle, Stopped};
 use meshy_core::hub::{Invite, Membership};
 use meshy_core::keys::SecretKey;
+use meshy_core::manager::{self, Manager, Service};
 use meshy_core::member::{self, Contact, Contacted, HubError};
 use meshy_core::status::Status;
 use meshy_core::Cause;
@@ -42,22 +45,34 @@ pub async fn leave(state: &State, force: bool) -> Result<(), Cause> {
 
 pub const NOT_JOINED: &str = "this device isn't in a network yet";
 
-/// Keeps a running engine at what the hub says
+/// Keeps a running engine and the services at what the hub says
 pub struct Session {
     engine: Handle,
     state: State,
     contact: Contact,
+    services: Manager,
+    /// Runs the services, until it's stopped
+    runner: Mutex<Option<JoinHandle<()>>>,
     /// Runs while this device is a member
     task: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Session {
-    /// Continues with the network this device is in, if there is one
-    pub async fn new(engine: Handle, state: State) -> Result<Self, Cause> {
+    /// Continues with the network this device is in, if there is one. `services` are those that
+    /// it can run.
+    pub async fn new(
+        engine: Handle,
+        state: State,
+        services: Vec<Arc<dyn Service>>,
+    ) -> Result<Self, Cause> {
+        let contact = Contact::default();
+        let (services, runner) = manager::new(services, contact.clone());
         let session = Self {
             engine,
             state,
-            contact: Contact::default(),
+            contact,
+            services,
+            runner: Mutex::new(Some(tokio::spawn(runner.run()))),
             task: Mutex::default(),
         };
         match session.state.membership()? {
@@ -76,9 +91,10 @@ impl Session {
         let state = self.state.clone();
         let saved = state.network();
         let (engine, contact) = (self.engine.clone(), self.contact.clone());
+        let services = self.services.clone();
         let save = move |network: &_| state.save_network(network);
         Ok(tokio::spawn(member::run(
-            hub, key, saved, engine, contact, save,
+            hub, key, saved, engine, services, contact, save,
         )))
     }
 
@@ -98,8 +114,23 @@ impl Session {
             // It could still save a network
             let _ = task.await;
         }
+        self.services.forget();
         self.engine.forget().await?;
         Ok(self.state.clear()?)
+    }
+
+    /// Ends the services, and following the hub. Do it before stopping the engine, as they may
+    /// still want to tell others.
+    pub async fn stop(&self) {
+        if let Some(task) = self.task.lock().await.take() {
+            task.abort();
+            // It could still start something
+            let _ = task.await;
+        }
+        self.services.stop();
+        if let Some(runner) = self.runner.lock().await.take() {
+            let _ = runner.await;
+        }
     }
 
     pub fn refresh(&self) {
@@ -116,6 +147,8 @@ impl Session {
         let mut status = self.engine.status().await?;
         if let Some(status) = &mut status {
             status.problems.extend(self.contact.state().problem);
+            status.services = self.services.reports();
+            status.providers = self.services.providers();
         }
         Ok(status)
     }

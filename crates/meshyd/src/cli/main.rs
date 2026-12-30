@@ -5,6 +5,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use meshy_core::control::{Request, Response, Token};
+use meshy_core::services::ServiceState;
 use meshy_core::status::{Link, Status};
 use meshy_core::Cause;
 use meshyd::settings::SocketPath;
@@ -154,6 +155,25 @@ fn table(status: &Status) -> String {
         };
         text += &format!("{:width$}  {:15}  {link}{endpoint}\n", peer.name, peer.ip);
     }
+    for service in &status.services {
+        let state = match service.state {
+            ServiceState::Starting => "starting",
+            ServiceState::Running => "running",
+            ServiceState::Stopping => "stopping",
+            ServiceState::Failed => "failed",
+            ServiceState::Ended => "ended",
+        };
+        text += &format!("service {}: {state}", service.name);
+        let details = service.problem.iter().chain([&service.status]);
+        for detail in details.filter(|d| !d.is_empty()) {
+            text += &format!(", {detail}");
+        }
+        text += "\n";
+    }
+    let others = status.providers.iter();
+    for provider in others.filter(|p| p.member.key != status.key) {
+        text += &format!("service {}: on {}\n", provider.name, provider.member.name);
+    }
     for problem in &status.problems {
         text += &format!("problem: {problem}\n");
     }
@@ -163,7 +183,9 @@ fn table(status: &Status) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meshy_core::keys::PublicKey;
     use meshy_core::status::PeerStatus;
+    use serde_json::json;
 
     #[test]
     fn commands_are_well_formed() {
@@ -192,6 +214,8 @@ mod tests {
                 peer("nas", 4, Link::Offline, None),
             ],
             settings_problem: None,
+            services: vec![],
+            providers: vec![],
             problems: vec![],
         };
         assert_eq!(
@@ -209,5 +233,33 @@ nas                 100.64.1.4       offline
         let text = table(&status);
         assert!(text.contains("no relay, not running"));
         assert!(text.ends_with("problem: no luck\n"));
+    }
+
+    #[test]
+    fn the_table_shows_services_here_and_elsewhere() {
+        let on = |name: &str, n: u8| {
+            json!({"name": "logs", "contact": {"port": 5},
+                   "member": {"name": name, "ip": "100.64.1.1", "key": PublicKey::from([n; 32])}})
+        };
+        let report = |name, problem: Option<&str>, status| {
+            json!({"name": name, "state": "running", "config_id": "a", "problem": problem,
+                   "contact": null, "status": status})
+        };
+        let status = json!({
+            "name": "laptop", "ip": "100.64.1.1", "key": PublicKey::from([1; 32]),
+            "tunnel": null, "relay_connected": true, "peers": [], "problems": [],
+            "services": [report("logs", None, "9 GB free"), report("echo", Some("too long"), "")],
+            "providers": [on("laptop", 1), on("server", 2)],
+        });
+        let text = table(&serde_json::from_value(status).unwrap());
+        let services: Vec<_> = text.lines().skip(1).collect();
+        assert_eq!(
+            services,
+            [
+                "service logs: running, 9 GB free",
+                "service echo: running, too long",
+                "service logs: on server"
+            ]
+        );
     }
 }

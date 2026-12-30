@@ -47,6 +47,8 @@ pub struct Settings {
     pub rule_priority: u32,
     /// Like `RUST_LOG`
     pub log: String,
+    /// Also offer services that are only useful to test little-meshy
+    pub test_services: bool,
 }
 
 impl Default for Settings {
@@ -57,6 +59,7 @@ impl Default for Settings {
             table: 1000,
             rule_priority: 100,
             log: "info,telio=warn,neptun=warn".into(),
+            test_services: false,
         }
     }
 }

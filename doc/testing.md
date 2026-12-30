@@ -103,6 +103,11 @@ at the same moment, each cancels the other's, and the 5 s keepalive of these tes
 them in step for up to 30 s. See
 [past_bugs/nodes-without-a-session.md](past_bugs/nodes-without-a-session.md).
 
+Services are tested with `Echo` in `meshy-services`, which is only useful for that. `meshyd`
+offers it with `test_services = true` in its settings, and the app in debug builds. So don't be
+surprised to see it on the real hub's page for a phone with a debug build. It can be made to
+refuse its values and to crash.
+
 A test that restarts nodes ends by waiting until all are connected again. Otherwise the next
 one restarts nodes while others are still connecting to them.
 

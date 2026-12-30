@@ -1,5 +1,6 @@
 //! The daemon: connects core to the Linux layer and libtelio, and answers `meshy`.
 
+use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -7,7 +8,9 @@ use clap::Parser;
 use meshy_client::{Session, State};
 use meshy_core::control::{Request, Response, Token};
 use meshy_core::engine::{self, Trigger};
+use meshy_core::manager::Service;
 use meshy_core::Cause;
+use meshy_services::Echo;
 use meshy_telio::Telio;
 use meshyd::linux::Linux;
 use meshyd::settings::{Settings, SocketPath, StateFolder};
@@ -52,6 +55,8 @@ fn main() -> std::process::ExitCode {
     };
     tracing_subscriber::fmt()
         .with_env_filter(filter)
+        // Without a terminal, colors only get in the way of searching
+        .with_ansi(std::io::stderr().is_terminal())
         .with_writer(std::io::stderr)
         .init();
 
@@ -62,6 +67,15 @@ fn main() -> std::process::ExitCode {
             1.into()
         }
     }
+}
+
+/// What this machine can do for the others
+fn services(settings: &Settings) -> Vec<Arc<dyn Service>> {
+    let mut services: Vec<Arc<dyn Service>> = vec![];
+    if settings.test_services {
+        services.push(Arc::new(Echo));
+    }
+    services
 }
 
 async fn answer(session: &Session, asker: Asker, request: Request) -> Response {
@@ -100,12 +114,14 @@ async fn run(args: Args, settings: Settings) -> Result<(), Cause> {
     let (engine, inbox) = engine::queue();
     let handle = engine.clone();
     let telio = Telio::new(move || handle.wake(Trigger::LinksChanged), None)?;
+    let services = services(&settings);
     let handle = engine.clone();
     let linux = Linux::new(settings, move || handle.wake(Trigger::OsChanged))?;
     let mut running = tokio::spawn(engine::run(inbox, telio, linux));
 
     // A state that can't be read is fatal, instead of looking like there is none
-    let session = Arc::new(Session::new(engine.clone(), State::new(args.state.state)).await?);
+    let session =
+        Arc::new(Session::new(engine.clone(), State::new(args.state.state), services).await?);
     let for_server = session.clone();
     let server = tokio::spawn(socket::serve(listener, move |asker, request| {
         let session = for_server.clone();
@@ -129,6 +145,7 @@ async fn run(args: Args, settings: Settings) -> Result<(), Cause> {
     }
 
     server.abort();
+    session.stop().await;
     engine.stop();
     if !running.is_finished() {
         running.await?;

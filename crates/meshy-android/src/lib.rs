@@ -12,7 +12,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use meshy_client::{Session, State, NOT_JOINED};
 use meshy_core::engine::{self, Handle, Trigger};
 use meshy_core::hub::Invite;
+use meshy_core::manager::Service;
 use meshy_core::status;
+use meshy_services::Echo;
 use meshy_telio::{NativeSocket, Protector, Telio};
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
@@ -213,6 +215,16 @@ fn milliseconds(time: SystemTime) -> Option<i64> {
     since.as_millis().try_into().ok()
 }
 
+/// What this device can do for the others
+fn services() -> Vec<Arc<dyn Service>> {
+    if cfg!(debug_assertions) {
+        // For the tests
+        vec![Arc::new(Echo)]
+    } else {
+        vec![]
+    }
+}
+
 struct ProtectWith(Arc<dyn Platform>);
 
 impl Protector for ProtectWith {
@@ -259,7 +271,7 @@ impl MeshNode {
         )
         .map_err(MeshError::new)?;
         let task = runtime.spawn(engine::run(inbox, telio, Android::new(platform)));
-        let session = runtime.block_on(Session::new(engine.clone(), state));
+        let session = runtime.block_on(Session::new(engine.clone(), state, services()));
         Ok(Arc::new(Self {
             engine,
             session: session.map_err(MeshError::new)?,
@@ -311,10 +323,14 @@ impl MeshNode {
             debug!("already stopped");
             return;
         };
-        self.engine.stop();
-        let stopped = runtime.block_on(async { tokio::time::timeout(STOP_TIMEOUT, task).await });
+        let stop = async {
+            self.session.stop().await;
+            self.engine.stop();
+            task.await
+        };
+        let stopped = runtime.block_on(async { tokio::time::timeout(STOP_TIMEOUT, stop).await });
         if stopped.is_err() {
-            warn!("the engine didn't stop in time");
+            warn!("the services and the engine didn't stop in time");
         }
         runtime.shutdown_background();
     }

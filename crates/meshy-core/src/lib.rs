@@ -1,7 +1,8 @@
 //! Platform-independent logic of little-meshy.
 //!
-//! [`member`] gets the network from the hub. [`engine`] keeps it as it was requested. It talks to libtelio through
-//! [`transport::Transport`] and to the operating system through [`os::Os`].
+//! [`member`] gets the network from the hub. [`engine`] keeps it as it was requested. It talks
+//! to libtelio through [`transport::Transport`] and to the operating system through [`os::Os`].
+//! [`manager`] runs the services that the hub wants on this device.
 //! See `doc/architecture.md`.
 
 pub mod config;
@@ -9,6 +10,7 @@ pub mod control;
 pub mod engine;
 pub mod hub;
 pub mod keys;
+pub mod manager;
 pub mod member;
 pub mod os;
 pub mod services;

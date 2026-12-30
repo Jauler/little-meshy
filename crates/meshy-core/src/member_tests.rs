@@ -3,11 +3,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
-use tokio::time::Instant;
+use tokio::time::{sleep, Instant};
 
 use super::*;
 use crate::config::tests::{network, secret};
 use crate::engine::tests::{spawn, Fake};
+use crate::manager::{self, Context, Running, Service};
+use crate::services::{Offer, Rules, Run, ServiceState};
 use crate::settings::Settings;
 use crate::status::Link;
 
@@ -27,6 +29,7 @@ struct FakeHub {
 enum Call {
     Network(Option<String>),
     Report(Report),
+    Offers(Offers),
 }
 
 impl Hub for FakeHub {
@@ -45,6 +48,13 @@ impl Hub for FakeHub {
         }
         Ok(())
     }
+    async fn offers(&mut self, offers: &Offers) -> Result<(), HubError> {
+        let _ = self.calls.send(Call::Offers(offers.clone()));
+        if self.is_old.load(Ordering::Relaxed) {
+            return Err(HubError::Other("there is nothing here".into()));
+        }
+        Ok(())
+    }
     async fn report(&mut self, report: &Report) -> Result<(), HubError> {
         let _ = self.calls.send(Call::Report(report.clone()));
         Ok(())
@@ -55,10 +65,11 @@ struct Test {
     engine: Handle,
     os: Fake,
     contact: Contact,
+    services: Manager,
     hub: FakeHub,
     calls: mpsc::UnboundedReceiver<Call>,
     saved: Arc<Mutex<Vec<Current>>>,
-    _tasks: [JoinHandle<()>; 2],
+    _tasks: [JoinHandle<()>; 3],
 }
 
 /// The same type for all tests, or coverage takes them for separate code
@@ -67,6 +78,14 @@ fn saver(store: Arc<Mutex<Vec<Current>>>) -> impl FnMut(&Current) + Send {
 }
 
 fn start(saved: Option<Current>, replies: impl IntoIterator<Item = Reply>) -> Test {
+    start_with(vec![], saved, replies)
+}
+
+fn start_with(
+    services: Vec<Arc<dyn Service>>,
+    saved: Option<Current>,
+    replies: impl IntoIterator<Item = Reply>,
+) -> Test {
     let (engine, os, task) = spawn();
     let (sender, calls) = mpsc::unbounded_channel();
     let hub = FakeHub {
@@ -79,15 +98,26 @@ fn start(saved: Option<Current>, replies: impl IntoIterator<Item = Reply>) -> Te
     let store = Arc::new(Mutex::new(vec![]));
     let save = saver(store.clone());
     let (handle, contact2) = (engine.clone(), contact.clone());
-    let member = run(hub.clone(), secret(1), saved, handle, contact2, save);
+    let (services, runner) = manager::new(services, contact.clone());
+    let manager = services.clone();
+    let member = run(
+        hub.clone(),
+        secret(1),
+        saved,
+        handle,
+        manager,
+        contact2,
+        save,
+    );
     Test {
         engine,
         os,
         contact,
+        services,
         hub,
         calls,
         saved: store,
-        _tasks: [task, tokio::spawn(member)],
+        _tasks: [task, tokio::spawn(member), tokio::spawn(runner.run())],
     }
 }
 
@@ -284,6 +314,93 @@ async fn it_ends_with_the_engine() {
         drop(inbox);
         let hub = start(None, []).hub;
         let save = saver(Arc::default());
-        run(hub, secret(1), saved, engine, Contact::default(), save).await;
+        let contact = Contact::default();
+        let (services, _) = manager::new(vec![], contact.clone());
+        run(hub, secret(1), saved, engine, services, contact, save).await;
     }
+}
+
+/// Works right away, and fails when told to
+struct Simple(Arc<Notify>);
+
+impl Service for Simple {
+    fn describe(&self) -> Offer {
+        serde_json::from_value(serde_json::json!({"name": "simple", "title": "Simple"})).unwrap()
+    }
+    fn run(&self, context: Context) -> Running<'_> {
+        Box::pin(async move {
+            context.ready(serde_json::json!({"port": 7}));
+            self.0.notified().await;
+            Err("told to".into())
+        })
+    }
+}
+
+/// With a service that should run, and the hub knowing the offers with this id
+fn with_service(offers_id: Option<String>) -> Current {
+    let run = Run::new(
+        "simple".parse().unwrap(),
+        Default::default(),
+        Rules::default(),
+    );
+    Current {
+        run: vec![run],
+        offers_id,
+        ..current(&[1, 2], serde_json::json!({}))
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn offers_are_sent_until_the_hub_has_them() {
+    let service = || -> Arc<dyn Service> { Arc::new(Simple(Arc::default())) };
+    let old = with_service(Some("old".into()));
+    let mut test = start_with(vec![service()], None, [changed(&old)]);
+    test.hub.is_old.store(true, Ordering::Relaxed);
+    let offers = test.services.offers().clone();
+    test.next().await;
+    assert_eq!(test.next().await, Call::Offers(offers.clone()));
+    // The rest works even if it doesn't take them
+    assert!(matches!(test.next().await, Call::Report(_)));
+    test.hub.is_old.store(false, Ordering::Relaxed);
+    let known = with_service(Some(offers.id.clone()));
+    test.hub.replies.lock().unwrap().push_back(changed(&known));
+    test.pause().await;
+    while let Ok(call) = test.calls.try_recv() {
+        assert!(!matches!(call, Call::Offers(_)), "{call:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_hub_hears_early_about_services() {
+    let fail = Arc::new(Notify::new());
+    let service = Arc::new(Simple(fail.clone()));
+    let mut test = start_with(vec![service], None, [changed(&with_service(None))]);
+    let mut states = vec![];
+    let mut asked = 0;
+    let begin = Instant::now();
+    while states.last() != Some(&ServiceState::Failed) {
+        let call = test.next().await;
+        asked += u32::from(matches!(call, Call::Network(_)));
+        if let Call::Report(report) = call {
+            let state = report.services.first().map(|s| s.state);
+            states.extend(state.filter(|s| states.last() != Some(s)));
+            // Once the hub was asked for the new contact, which a restart needs
+            if state == Some(ServiceState::Running) && asked == 2 {
+                fail.notify_one();
+            }
+        }
+    }
+    assert!(states.contains(&ServiceState::Running), "{states:?}");
+    assert!(begin.elapsed() < Duration::from_secs(5));
+}
+
+#[tokio::test(start_paused = true)]
+async fn waiting_for_a_refresh_ends_with_the_answer() {
+    let mut test = start(None, [changed(&current(&[1, 2], serde_json::json!({})))]);
+    test.next().await;
+    sleep(Duration::from_secs(1)).await;
+    let begin = Instant::now();
+    test.services.refresh().await;
+    assert!(begin.elapsed() < Duration::from_secs(1));
+    assert_eq!(test.pause().await, Duration::ZERO, "it was asked again");
 }

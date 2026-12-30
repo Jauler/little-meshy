@@ -21,6 +21,7 @@ bindgen = ["uniffi/cli"]
 [dependencies]
 meshy-client.workspace = true
 meshy-core.workspace = true
+meshy-services.workspace = true
 meshy-telio.workspace = true
 ipnet = "2.12"
 thiserror.workspace = true

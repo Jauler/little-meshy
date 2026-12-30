@@ -2,60 +2,75 @@
 //!
 //! A device tells the hub what it offers, and which options that has. The admin decides what
 //! runs and with which values, and the hub tells everyone where to find it. Devices have no
-//! settings of their own for this. See `doc/hub.md`.
+//! settings of their own for this. See `doc/services.md`.
+//!
+//! These are only the messages. [`manager`](crate::manager) runs services.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::str::FromStr;
 
-use serde::de::{DeserializeOwned, Error};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::keys::PublicKey;
 use crate::settings::short_id;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-pub enum ServiceType {
-    /// Keeps the logs that others send when something goes wrong
-    Logs,
-}
+/// Tells services apart in the whole network, such as "logs". Whoever uses a service knows
+/// from its name how to talk to it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(type = "string"))]
+pub struct ServiceName(Cow<'static, str>);
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("there is no service {0}")]
-pub struct UnknownService(String);
+#[error("{0:?} can't be the name of a service, use up to 32 of a-z, 0-9 and -")]
+pub struct InvalidServiceName(String);
 
-impl ServiceType {
-    pub const ALL: &[Self] = &[Self::Logs];
-
-    /// Whether it only makes sense on one device at a time
-    pub fn is_single(self) -> bool {
-        match self {
-            Self::Logs => true,
-        }
-    }
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::Logs => "logs",
+impl TryFrom<String> for ServiceName {
+    type Error = InvalidServiceName;
+    fn try_from(name: String) -> Result<Self, InvalidServiceName> {
+        if is_service_name(name.as_bytes()) {
+            Ok(Self(name.into()))
+        } else {
+            Err(InvalidServiceName(name))
         }
     }
 }
 
-impl fmt::Display for ServiceType {
+const fn is_service_name(mut name: &[u8]) -> bool {
+    let fits = !name.is_empty() && name.len() <= 32;
+    while let [b'a'..=b'z' | b'0'..=b'9' | b'-', rest @ ..] = name {
+        name = rest;
+    }
+    fits && name.is_empty()
+}
+
+impl ServiceName {
+    /// For constants, where a wrong name doesn't compile
+    pub const fn fixed(name: &'static str) -> Self {
+        assert!(is_service_name(name.as_bytes()), "not a service's name");
+        Self(Cow::Borrowed(name))
+    }
+}
+
+impl FromStr for ServiceName {
+    type Err = InvalidServiceName;
+    fn from_str(name: &str) -> Result<Self, InvalidServiceName> {
+        name.to_owned().try_into()
+    }
+}
+
+impl From<ServiceName> for String {
+    fn from(name: ServiceName) -> Self {
+        name.0.into_owned()
+    }
+}
+
+impl fmt::Display for ServiceName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.name())
-    }
-}
-
-impl FromStr for ServiceType {
-    type Err = UnknownService;
-    fn from_str(text: &str) -> Result<Self, UnknownService> {
-        let mut all = Self::ALL.iter().copied();
-        all.find(|t| t.name() == text)
-            .ok_or_else(|| UnknownService(text.into()))
+        f.write_str(&self.0)
     }
 }
 
@@ -67,19 +82,116 @@ pub type Config = Map<String, Value>;
 pub struct Offers {
     /// Chosen by the device. The hub repeats it, see [`Current::offers_id`](crate::hub::Current)
     pub id: String,
-    #[serde(deserialize_with = "known")]
     pub services: Vec<Offer>,
 }
 
+/// How a service describes itself. The hub knows nothing else about it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Offer {
-    #[serde(rename = "type")]
-    pub service: ServiceType,
-    /// Where it can be reached at the device's mesh address, over TCP
-    pub port: u16,
+    pub name: ServiceName,
+    pub title: String,
+    #[serde(default)]
+    pub help: String,
+    /// Whether it only makes sense on one device at a time
+    #[serde(default)]
+    pub is_single: bool,
+    /// Whether it can take another config while it runs
+    #[serde(default)]
+    pub can_reload: bool,
     #[serde(default)]
     pub options: Vec<ServiceOption>,
+    /// The admin can override each
+    #[serde(default)]
+    pub rules: Rules,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub enum Restart {
+    #[default]
+    Failure,
+    /// Also when it ended by itself without an error
+    Always,
+    Never,
+}
+
+/// How the service manager treats a service. These aren't given to the service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Rules {
+    pub restart: Restart,
+    /// Also restarts it while it works, unless this is 0
+    pub restart_every_hours: u32,
+    /// Before the first restart. Each further one waits twice as long.
+    pub wait_secs: u32,
+    pub longest_wait_secs: u32,
+    /// How long it may take to get ready or to reload
+    pub start_secs: u32,
+    pub stop_secs: u32,
+}
+
+impl Default for Rules {
+    fn default() -> Self {
+        Self {
+            restart: Restart::Failure,
+            restart_every_hours: 0,
+            wait_secs: 10,
+            longest_wait_secs: 300,
+            start_secs: 60,
+            stop_secs: 10,
+        }
+    }
+}
+
+impl Rules {
+    /// Problems are told with the labels of the web page
+    pub fn check(&self) -> Result<(), String> {
+        for (name, value, min, max) in [
+            ("Also restart every", self.restart_every_hours, 0, 24 * 365),
+            ("Wait before a restart", self.wait_secs, 1, 24 * 3600),
+            ("Longest wait", self.longest_wait_secs, 1, 24 * 3600),
+            ("Time to start", self.start_secs, 1, 3600),
+            ("Time to stop", self.stop_secs, 1, 300),
+        ] {
+            if !(min..=max).contains(&value) {
+                return Err(format!("{name}: use a whole number from {min} to {max}"));
+            }
+        }
+        if self.longest_wait_secs < self.wait_secs {
+            return Err("Longest wait: can't be shorter than the wait before a restart".into());
+        }
+        Ok(())
+    }
+}
+
+/// Rules that the admin wants to be different from what the service suggests
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct RuleChoice {
+    pub restart: Option<Restart>,
+    pub restart_every_hours: Option<u32>,
+    pub wait_secs: Option<u32>,
+    pub longest_wait_secs: Option<u32>,
+    pub start_secs: Option<u32>,
+    pub stop_secs: Option<u32>,
+}
+
+impl RuleChoice {
+    pub fn complete(self, defaults: Rules) -> Rules {
+        let or = Option::unwrap_or;
+        Rules {
+            restart: self.restart.unwrap_or(defaults.restart),
+            restart_every_hours: or(self.restart_every_hours, defaults.restart_every_hours),
+            wait_secs: or(self.wait_secs, defaults.wait_secs),
+            longest_wait_secs: or(self.longest_wait_secs, defaults.longest_wait_secs),
+            start_secs: or(self.start_secs, defaults.start_secs),
+            stop_secs: or(self.stop_secs, defaults.stop_secs),
+        }
+    }
 }
 
 /// Something the admin can choose. Holds all that a page needs to ask for it.
@@ -167,17 +279,23 @@ impl Kind {
 }
 
 impl Offers {
+    pub fn new(services: Vec<Offer>) -> Self {
+        Self {
+            id: short_id(&services),
+            services,
+        }
+    }
+
     /// Mistakes that would only show up once someone changes an option
     pub fn check(&self) -> Result<(), String> {
         let mut services = BTreeSet::new();
         for offer in &self.services {
-            let service = offer.service;
+            let service = &offer.name;
             if !services.insert(service) {
                 return Err(format!("{service} is offered twice"));
             }
-            if offer.port == 0 {
-                return Err(format!("{service} has no port"));
-            }
+            let bad = |e| format!("the default rules for {service} are wrong: {e}");
+            offer.rules.check().map_err(bad)?;
             let mut names = BTreeSet::new();
             for ServiceOption { name, kind, .. } in &offer.options {
                 if !names.insert(name) {
@@ -229,61 +347,71 @@ impl Offer {
     }
 }
 
-/// Where to find a service
+/// A service that others can use. It was ready at some point, but may not be reachable now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Service {
-    #[serde(rename = "type")]
-    pub service: ServiceType,
+    pub name: ServiceName,
     pub member: PublicKey,
-    pub port: u16,
+    /// How to reach it at the member's mesh address. Only those who use it understand this.
+    pub contact: Value,
 }
 
 /// What the device that gets this should run
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run {
-    #[serde(rename = "type")]
-    pub service: ServiceType,
+    pub name: ServiceName,
     /// A value for each option
     pub config: Config,
     /// For the [`ServiceReport`]
     pub config_id: String,
+    #[serde(default)]
+    pub rules: Rules,
 }
 
 impl Run {
-    pub fn new(service: ServiceType, config: Config) -> Self {
+    pub fn new(name: ServiceName, config: Config, rules: Rules) -> Self {
         Self {
-            service,
+            name,
             config_id: short_id(&config),
             config,
+            rules,
         }
     }
 }
 
-/// How an offered service is doing
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ServiceReport {
-    #[serde(rename = "type")]
-    pub service: ServiceType,
-    /// The [`Run::config_id`] it runs with, or tried last. Nothing if it's off.
-    pub config_id: Option<String>,
-    /// Why it doesn't run
-    pub problem: Option<String>,
-    /// For people, such as how much space is left. Also while it's off, to help choosing.
-    #[serde(default)]
-    pub summary: String,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub enum ServiceState {
+    Starting,
+    Running,
+    Stopping,
+    /// Also while it waits for a restart, and until that worked
+    Failed,
+    /// By itself, without an error
+    Ended,
 }
 
-/// Leaves out services that this version doesn't know yet, so that devices and the hub can be
-/// updated one after the other
-pub fn known<'de, D: Deserializer<'de>, T: DeserializeOwned>(from: D) -> Result<Vec<T>, D::Error> {
-    let all = Vec::<Value>::deserialize(from)?.into_iter();
-    let is_known = |v: &Value| match v.get("type").and_then(Value::as_str) {
-        Some(name) => name.parse::<ServiceType>().is_ok(),
-        // Not from a newer version, but wrong
-        None => true,
-    };
-    let known = all.filter(is_known).map(serde_json::from_value);
-    known.collect::<Result<_, _>>().map_err(D::Error::custom)
+/// In bytes, as JSON. Every device gets the contacts of all services.
+pub const MAX_CONTACT: usize = 1024;
+
+/// How a service is doing that isn't off
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServiceReport {
+    pub name: ServiceName,
+    pub state: ServiceState,
+    /// The newest [`Run::config_id`] it has tried
+    pub config_id: String,
+    /// Why it failed. If it's running, why it keeps using the config before that.
+    pub problem: Option<String>,
+    /// Only while it's ready
+    pub contact: Option<Value>,
+    /// Since it was turned on. Planned ones don't count.
+    #[serde(default)]
+    pub restarts: u32,
+    /// For people, such as how much space is left
+    #[serde(default)]
+    pub status: String,
 }
 
 #[cfg(test)]
@@ -295,8 +423,8 @@ mod tests {
         json!({
             "id": "a",
             "services": [{
-                "type": "logs",
-                "port": 7410,
+                "name": "logs",
+                "title": "Log collector",
                 "options": [
                     {"name": "max_gb", "label": "Storage limit", "kind": "number",
                      "min": 1, "max": 100, "unit": "GB", "default": 10},
@@ -320,28 +448,47 @@ mod tests {
     }
 
     #[test]
-    fn names_are_the_same_everywhere() {
-        for service in ServiceType::ALL {
-            assert_eq!(json!(service), service.to_string());
-            assert_eq!(service.to_string().parse(), Ok(*service));
+    fn names_are_simple() {
+        let name: ServiceName = "log-collector2".parse().unwrap();
+        assert_eq!(name, ServiceName::fixed("log-collector2"));
+        assert_eq!(json!(name), "log-collector2");
+        assert_eq!(
+            serde_json::from_value::<ServiceName>(json!(name)).unwrap(),
+            name
+        );
+        for bad in ["", "Logs", "a b", "a/b", "ą", &"a".repeat(33)] {
+            assert!(bad.parse::<ServiceName>().is_err(), "{bad}");
         }
-        let error = "files".parse::<ServiceType>().unwrap_err();
-        assert_eq!(error.to_string(), "there is no service files");
-        assert!(ServiceType::Logs.is_single());
+        let error = "a/b".parse::<ServiceName>().unwrap_err().to_string();
+        assert!(error.starts_with("\"a/b\" can't be the name"), "{error}");
     }
 
     #[test]
-    fn unknown_services_are_skipped_but_mistakes_are_not() {
-        let mut newer = offers();
-        let list = newer["services"].as_array_mut().unwrap();
-        list.push(json!({"type": "teleport", "anything": 1}));
-        assert_eq!(read(newer), read(offers()));
+    fn rules_can_be_overridden_one_by_one() {
+        let defaults = Rules::default();
+        assert_eq!(defaults.check(), Ok(()));
+        assert_eq!(RuleChoice::default().complete(defaults), defaults);
+        let choice = json!({"restart": "always", "stop_secs": 30});
+        let choice: RuleChoice = serde_json::from_value(choice).unwrap();
+        let expected = Rules {
+            restart: Restart::Always,
+            stop_secs: 30,
+            ..defaults
+        };
+        assert_eq!(choice.complete(defaults), expected);
+        assert!(serde_json::from_value::<RuleChoice>(json!({"wait": 1})).is_err());
+    }
 
-        for wrong in [json!({"port": 1}), json!({"type": "logs"}), json!(1)] {
-            let wrong = json!({"id": "a", "services": [wrong]});
-            assert!(serde_json::from_value::<Offers>(wrong).is_err());
-        }
-        assert!(serde_json::from_value::<Offers>(json!({"id": "a", "services": 1})).is_err());
+    #[test]
+    fn rules_have_limits() {
+        let with = |json| serde_json::from_value::<Rules>(json).unwrap().check();
+        let zero = with(json!({"stop_secs": 0})).unwrap_err();
+        assert_eq!(zero, "Time to stop: use a whole number from 1 to 300");
+        let order = with(json!({"wait_secs": 60, "longest_wait_secs": 30})).unwrap_err();
+        assert_eq!(
+            order,
+            "Longest wait: can't be shorter than the wait before a restart"
+        );
     }
 
     #[test]
@@ -399,10 +546,14 @@ mod tests {
         let twice = broken(&|s| {
             s.as_array_mut()
                 .unwrap()
-                .push(json!({"type": "logs", "port": 1}))
+                .push(json!({"name": "logs", "title": "Again"}))
         });
         assert_eq!(twice, "logs is offered twice");
-        assert_eq!(broken(&|s| s[0]["port"] = json!(0)), "logs has no port");
+        let rules = broken(&|s| s[0]["rules"] = json!({"start_secs": 0}));
+        assert_eq!(
+            rules,
+            "the default rules for logs are wrong: Time to start: use a whole number from 1 to 3600"
+        );
         let same = broken(&|s| s[0]["options"][1]["name"] = json!("max_gb"));
         assert_eq!(same, "logs has the option max_gb twice");
         let default = broken(&|s| s[0]["options"][0]["default"] = json!(0));
@@ -414,8 +565,22 @@ mod tests {
 
     #[test]
     fn the_id_tells_configs_apart() {
-        let run = |max| Run::new(ServiceType::Logs, values(json!({"max_gb": max})));
-        assert_eq!(run(1), run(1));
-        assert_ne!(run(1).config_id, run(2).config_id);
+        let run = |max, rules| {
+            let config = values(json!({"max_gb": max}));
+            Run::new("logs".parse().unwrap(), config, rules)
+        };
+        let defaults = Rules::default();
+        assert_eq!(run(1, defaults), run(1, defaults));
+        assert_ne!(run(1, defaults).config_id, run(2, defaults).config_id);
+        // Changing them must not look like another config
+        let other = Rules {
+            stop_secs: 1,
+            ..defaults
+        };
+        assert_eq!(run(1, defaults).config_id, run(1, other).config_id);
+
+        let offer = read(offers()).services;
+        assert_eq!(Offers::new(offer.clone()), Offers::new(offer.clone()));
+        assert_ne!(Offers::new(offer).id, Offers::new(vec![]).id);
     }
 }

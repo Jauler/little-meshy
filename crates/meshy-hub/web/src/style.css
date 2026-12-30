@@ -249,6 +249,7 @@ main > .remove { padding: 16px 20px; flex-direction: row; flex-wrap: wrap; align
 .service > div:first-child { flex: 1 1 280px; }
 .service .state { display: block; }
 .service .state.wrong { color: var(--bad); }
+.services summary { padding: 14px 0; font-weight: 600; cursor: pointer; }
 .services .note .actions { margin-top: 12px; }
 .options { padding-bottom: 6px; }
 

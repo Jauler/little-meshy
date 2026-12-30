@@ -1,12 +1,14 @@
 # Architecture
 
-Status: Linux and Android nodes join a hub and reach each other's mesh IPs. Services and capabilities below are decided, not built.
+Status: Linux and Android nodes join a hub and reach each other's mesh IPs. They can run
+services, but there are no useful ones yet.
 
 ## Crates
 
 | Crate | What it is |
 |---|---|
-| `meshy-core` | Keys, settings, the engine, asking the hub, what is said to the hub. Knows libtelio and the OS only as traits |
+| `meshy-core` | Keys, settings, the engine, the service manager, asking the hub, what is said to the hub. Knows libtelio, the OS and services only as traits |
+| `meshy-services` | What devices can do for each other, see [services.md](services.md) |
 | `meshy-telio` | Implements core's `Transport` with libtelio. Only translates |
 | `meshy-client` | HTTP to the hub and the state folder, for `meshyd` and `meshy-android` |
 | `meshyd` | Linux layer, daemon `meshyd` and command line tool `meshy` |
@@ -16,14 +18,14 @@ Status: Linux and Android nodes join a hub and reach each other's mesh IPs. Serv
 `meshy-telio` is separate so that core builds and tests without libtelio, and needs no
 exception from full coverage.
 
-## Three layers
+## Layers
 
 ```
  OS integration   Linux: meshyd (Rust)  |  Android: app (Kotlin), later
-   tunnel, addresses, routes, firewall, NAT, clipboard, file access
-        | capabilities, events            ^ wanted OS state
+   tunnel, addresses, routes, firewall, NAT, list of services
+        | events                          ^ wanted OS state
         v                                 |
- meshy-core       runs libtelio, membership, services (files, clipboard...)
+ meshy-core       runs libtelio, membership, service manager  <-->  services
         | whole mesh config               ^ peer states
         v                                 |
  libtelio         network transport: WireGuard, direct paths, relays
@@ -32,7 +34,8 @@ exception from full coverage.
 | Layer | Owns | Must not |
 |---|---|---|
 | libtelio | Providing and maintaining the network transport | Know about services or our OS setup |
-| `meshy-core` | Running libtelio, identity, peer map, services | Contain OS-specific code |
+| `meshy-core` | Running libtelio, identity, peer map, starting and stopping services | Contain OS-specific code, or know what a service does |
+| Services | One thing each, with their own protocol, port and storage | Know about the hub, WireGuard or libtelio |
 | OS integration | Everything that differs per platform, and what is possible there | Talk to libtelio or Nord |
 
 **Why:** Linux and Android differ in almost everything around the tunnel, but the mesh
@@ -42,10 +45,10 @@ and the services should behave the same on both.
 
 - **Core decides what, the OS layer decides how.** Core hands over the whole wanted OS
   state, just as it hands libtelio a whole config. There are no "add route" calls.
-- **The OS layer defines what's possible.** It reports its capabilities when it starts.
-  Core offers only what they allow, and logs what it leaves out and why.
-- **Services live in core.** They use the OS layer for things like reading the clipboard
-  or saving a file, and mesh IPs to reach other nodes.
+- **The OS layer defines what's possible.** `meshyd` and the app each list the services they
+  can run, and give them what differs per platform, such as a folder. Core offers these.
+- **The trait `Service` and the service manager live in core, services in `meshy-services`.**
+  They reach other nodes by their mesh IPs, like any program.
 - **Every layer keeps the requested state and consolidates it**, as described in
   [libtelio.md](libtelio.md#core-principle). Changes trigger it, with a periodic check
   as a safety net.
@@ -53,8 +56,8 @@ and the services should behave the same on both.
   when a service needs something, not in advance. A fake implementation makes core
   testable without root.
 
-Where does new code go? If it would be the same on Android and Linux, core. If not, the
-OS layer. Change libtelio only if neither can do it.
+Where does new code go? Something devices do for each other is a service. Otherwise, if it
+would be the same on Android and Linux, core. If not, the OS layer. Change libtelio only if neither can do it.
 
 ## Expected platform differences
 

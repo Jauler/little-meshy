@@ -477,6 +477,9 @@ where
             relay_connected: links.is_some_and(|l| l.relay_connected),
             peers: peers.collect(),
             settings_problem: self.refused_of(wanted).map(|r| r.reason.clone()),
+            // Not known here
+            services: vec![],
+            providers: vec![],
             problems: self.problems.clone(),
         })
     }

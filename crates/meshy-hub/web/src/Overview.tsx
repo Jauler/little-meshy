@@ -1,6 +1,6 @@
 import type { Data } from "./api";
 import { Network } from "./Network";
-import { SERVICES, usageText } from "./Services";
+import { kindOf, usageText } from "./Services";
 import { seen, settingsState } from "./text";
 import { NetworkTraffic } from "./Traffic";
 import type { MemberInfo } from "./types";
@@ -22,7 +22,7 @@ function notes({ hub, members }: Data): Note[] {
   const services = members.flatMap((m) =>
     m.services.flatMap((s) => {
       const [bad, text] = usageText(m, s);
-      const title = SERVICES[s.type].title;
+      const title = kindOf(members, s.name).title;
       return bad ? [{ text: `${title} on ${m.name}: ${text}.`, to: "#/services" }] : [];
     }),
   );

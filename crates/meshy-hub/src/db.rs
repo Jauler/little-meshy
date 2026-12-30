@@ -86,11 +86,14 @@ const SCHEMA: &[&str] = &[
     -- make it any more, so that the choice is still there when it comes back.
     CREATE TABLE services (
         member INTEGER NOT NULL REFERENCES members (id) ON DELETE CASCADE,
-        type TEXT NOT NULL,
+        name TEXT NOT NULL,
         offer TEXT,
         enabled INTEGER NOT NULL,
         config TEXT NOT NULL,
-        PRIMARY KEY (member, type)
+        rules TEXT NOT NULL,
+        -- How others reach it. Kept, or it would be missing for a while after a restart.
+        contact TEXT,
+        PRIMARY KEY (member, name)
     ) STRICT, WITHOUT ROWID;
 
     -- To notice that a member offers something else now

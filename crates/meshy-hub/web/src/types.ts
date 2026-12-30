@@ -30,19 +30,11 @@ export type Link = "offline" | "idle" | "relay" | "direct";
 
 export type Bytes = { sent: number, received: number, };
 
-export type ServiceType = "logs";
-
-export type ServiceInfo = { type: ServiceType, 
-/**
- * Choosing another device moves it there
- */
-single: boolean, };
-
 export type HubInfo = { version: string, url: string, 
 /**
  * Times are only compared with this one, so that other clocks may be wrong
  */
-now: number, started_at: number, services: Array<ServiceInfo>, };
+now: number, started_at: number, };
 
 export type SettingsUse = { "state": "unknown" } | { "state": "waiting" } | { "state": "applied" } | { "state": "refused", problem: string, };
 
@@ -62,6 +54,8 @@ export type Links = { reported_at: number,
  */
 measured_secs: number | null, peers: Array<PeerLink>, };
 
+export type ServiceName = string;
+
 export type Choice = { value: string, label: string, };
 
 export type Kind = { "kind": "number", min: number, max: number, unit: string, default: number, } | { "kind": "switch", default: boolean, } | { "kind": "choice", choices: Array<Choice>, default: string, } | { "kind": "text", 
@@ -76,15 +70,41 @@ export type ServiceOption = { name: string, label: string, help: string, } & ({ 
  */
 max_length: number, default: string, });
 
-export type Offer = { type: ServiceType, 
+export type Restart = "failure" | "always" | "never";
+
+export type Rules = { restart: Restart, 
 /**
- * Where it can be reached at the device's mesh address, over TCP
+ * Also restarts it while it works, unless this is 0
  */
-port: number, options: Array<ServiceOption>, };
+restart_every_hours: number, 
+/**
+ * Before the first restart. Each further one waits twice as long.
+ */
+wait_secs: number, longest_wait_secs: number, 
+/**
+ * How long it may take to get ready or to reload
+ */
+start_secs: number, stop_secs: number, };
 
-export type ServiceUse = { "state": "off" } | { "state": "unknown" } | { "state": "waiting" } | { "state": "running" } | { "state": "stopping" } | { "state": "failed", problem: string, } | { "state": "gone" };
+export type RuleChoice = { restart: Restart | null, restart_every_hours: number | null, wait_secs: number | null, longest_wait_secs: number | null, start_secs: number | null, stop_secs: number | null, };
 
-export type MemberService = { type: ServiceType, 
+export type Offer = { name: ServiceName, title: string, help: string, 
+/**
+ * Whether it only makes sense on one device at a time
+ */
+is_single: boolean, 
+/**
+ * Whether it can take another config while it runs
+ */
+can_reload: boolean, options: Array<ServiceOption>, 
+/**
+ * The admin can override each
+ */
+rules: Rules, };
+
+export type ServiceUse = { "state": "off" } | { "state": "unknown" } | { "state": "waiting" } | { "state": "starting" } | { "state": "running" } | { "state": "refused", problem: string, } | { "state": "ended" } | { "state": "stopping" } | { "state": "failed", problem: string, } | { "state": "gone" };
+
+export type MemberService = { name: ServiceName, 
 /**
  * `None` if the device doesn't offer it any more
  */
@@ -92,21 +112,29 @@ offer: Offer | null, enabled: boolean,
 /**
  * Where it differs from the defaults
  */
-config: Record<string, unknown>, 
+config: Record<string, unknown>, rules: RuleChoice, 
 /**
  * Names of values that don't fit any more, so the defaults are used
  */
 unusable: Array<string>, usage: ServiceUse, 
 /**
- * What the device says about it, may be empty
+ * Since it was turned on
  */
-summary: string, };
+restarts: number, 
+/**
+ * What it says about itself, may be empty
+ */
+status: string, };
 
 export type ServiceChoice = { enabled: boolean, 
 /**
  * Options that are missing get their default
  */
-config: Record<string, unknown>, };
+config: Record<string, unknown>, 
+/**
+ * What is missing is up to the service
+ */
+rules: RuleChoice, };
 
 export type MemberInfo = { name: string, ip: string, key: string, joined_at: number, 
 /**

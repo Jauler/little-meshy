@@ -137,40 +137,37 @@ adds it up by the hour (`store/traffic.rs`), and the web page shows it.
 
 ## Services
 
-What devices can do for the others, such as collecting logs. Types in `meshy_core::services`,
-storage in `store/services.rs`. Status: the hub's side works, but no device offers anything yet.
+The hub's part of [services.md](services.md). Types in `meshy_core::services`, storage in
+`store/services.rs`.
 
-1. A device tells the hub what it offers, with the port and a description of each option.
-2. The admin turns it on and chooses values, on the page "Services" or the device's own.
-3. With the network, each device gets the list of services and where they are. What it should run
-   itself comes separately, with a value for each option.
-4. It reports what it runs, along with the settings it uses.
+1. A device sends what it offers: a title, a description of each option, and suggested rules
+   for restarts.
+2. The admin turns it on and chooses values and rules, on the page "Services" or the device's own.
+3. With the network, a device gets what it should run, with a value for each option.
+4. It reports how that is going, and how others can reach the service (`contact`).
+5. Then all devices get the service in their list, with its contact.
 
 - **The hub decides, and devices have no settings of their own for this** (decided by the project
   owner). So whoever gets into the hub or its web page can turn on whatever devices offer. Think
   about that before adding a service that gives access, such as a terminal.
-- **Options are described by the device**, so a new one needs no new hub, and the page makes its
-  form from that. Four kinds are enough: number, switch, choice and text. Rejected: JSON Schema,
-  which is far bigger. No secrets, as the hub stores values readable.
-- **A type is known to both**, in `ServiceType`. Each side skips types it doesn't know, so they
-  can be updated in any order. A new one also needs a title in `Services.tsx`.
+- **The hub knows no service by name.** Everything on the page comes from the offer, so a new
+  service or option needs no new hub. Four kinds of options are enough: number, switch, choice
+  and text. Rejected: JSON Schema, which is far bigger. No secrets, as values are stored readable.
 - **Offers are only sent when the hub has others.** It repeats their `id` with the network. So
   phones don't send them all the time, and they come back after a backup was restored.
 - **Only the device that runs a service gets its values.** What others need to know, they ask the
   service itself.
+- **The contact is passed on without looking at it,** up to 1024 bytes. It's forgotten when the
+  service is turned off or moves. It stays while it only restarts, so that others don't load the
+  network twice for that.
 - **Nothing that changes often may get into `Current`**, or every device would load the network
   again with each poll. So free space and the like are in the report, as text for people.
 - **Some services run on one device at a time** (`is_single`). Turning one on elsewhere moves it,
   in one step. Values belong to the device, so the new one has its own.
 - **A choice stays when the device is off or stops offering the service.** Values that don't fit
   after an update are replaced by defaults, and the page says so.
+- **Only what differs from the suggestion is stored of the rules,** so an update can improve it.
 - The list says where a service should run, not that it can be reached. Who uses it has to cope.
-
-**Why the hub and not multicast (mDNS):** the log collector matters most when devices can't reach
-each other, and then multicast doesn't work either. It also wakes phones with every question,
-Android's own discovery skips VPNs without the multicast flag, which an app can't set (seen on two
-phones), and libtelio's version has several bugs (`bugs.txt`). DNS-SD through libtelio's DNS
-server could later publish the same list to other programs.
 
 ## The web page
 

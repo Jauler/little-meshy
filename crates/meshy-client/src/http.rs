@@ -14,6 +14,7 @@ use meshy_core::config::Node;
 use meshy_core::hub::{authorization, Current, Invite, Join, Membership, Problem, Report};
 use meshy_core::keys::SecretKey;
 use meshy_core::member::{Answer, Hub, HubError};
+use meshy_core::services::Offers;
 use meshy_core::traffic::Traffic;
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, RootCertStore};
@@ -252,6 +253,12 @@ impl Hub for HttpHub {
     async fn traffic(&mut self, traffic: &Traffic) -> Result<(), HubError> {
         let path = format!("{}/traffic", self.own_path);
         let reply = self.send(Method::PUT, &path, None, Some(traffic)).await?;
+        reply.expect(StatusCode::NO_CONTENT)
+    }
+
+    async fn offers(&mut self, offers: &Offers) -> Result<(), HubError> {
+        let path = format!("{}/services", self.own_path);
+        let reply = self.send(Method::PUT, &path, None, Some(offers)).await?;
         reply.expect(StatusCode::NO_CONTENT)
     }
 

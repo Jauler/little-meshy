@@ -14,7 +14,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use meshy_core::config::{is_name, Network, Node, Relay, MESH_NET, NAME_RULE};
 use meshy_core::hub::InviteSecret;
 use meshy_core::keys::PublicKey;
-use meshy_core::services::ServiceType;
+use meshy_core::services::ServiceName;
 use meshy_core::settings::{Overrides, Settings};
 use rusqlite::types::Type;
 use rusqlite::{named_params, params, Connection, OptionalExtension, Row, TransactionBehavior};
@@ -83,7 +83,7 @@ pub enum Refused {
     #[error("this service can't work like that: {0}")]
     BadService(String),
     #[error("this device doesn't offer {0}")]
-    NotOffered(ServiceType),
+    NotOffered(ServiceName),
     #[error("nobody transfers that much")]
     BadTraffic,
     #[error("the database doesn't work: {0}")]
