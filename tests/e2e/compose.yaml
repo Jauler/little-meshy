@@ -26,6 +26,7 @@ services:
     profiles: [android]
     build: { context: ., target: android }
     image: meshy-e2e-android
+    command: ["${MESHY_ANDROID:-android-30/google_apis}"]
     init: true
     stop_grace_period: 1s
     mem_limit: 5g

@@ -137,7 +137,8 @@ All times are UTC.
 
 The Android 11 emulator runs headless in a container. It boots in about 40 s while the
 Linux tests run, and takes about 3 GB of memory. The tests turn Google Play services off
-first, so they also show that the app doesn't need them.
+first, so they also show that the app doesn't need them. `MESHY_ANDROID=android-36/default`
+uses another version, a folder in the `system-images` of the SDK.
 
 - It is a virtual machine inside the container and needs `/dev/kvm`.
 - The Android SDK can be mounted read-only, with the virtual device created inside the
@@ -145,6 +146,12 @@ first, so they also show that the app doesn't need them.
 - Flags used: `-no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect`.
 - VPN consent without tapping: `adb shell appops set <package> ACTIVATE_VPN allow`.
 - `sys.boot_completed` comes before the network is up. Wait for a route as well.
+- **Android 16 isn't part of the usual tests.** The file tests pass there. After switching Wi-Fi off
+  and on, the emulator doesn't join it again by itself, so
+  `test_it_recovers_when_the_network_was_gone` and those after it fail. The app recovers once
+  `cmd wifi connect-network AndroidWifi open` has run.
+- The size that `ls` shows for a file that is being written can be old, as Android caches it for
+  other programs. As root, `/data/media/0` has the right one.
 - `am start -W` never returns for an activity without a screen.
 - The screen is read and tapped with `uiautomator dump` and `input tap`, by the ids in
   `layout/main.xml`. Looks are only checked by eye.

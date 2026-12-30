@@ -1,7 +1,7 @@
 # Sending files
 
 Status: Linux can send and receive, with `meshy send`, the menu of the file manager PCManFM, and
-the [service](services.md) "files". Next are receiving on Android, and Android's share button.
+the [service](services.md) "files". So can Android, with the share button of other apps.
 
 | Part | Where | What it does |
 |---|---|---|
@@ -11,6 +11,8 @@ the [service](services.md) "files". Next are receiving on Android, and Android's
 | Storage | `downloads.rs` in `meshyd` | A user's folder. Implements the trait `Storage` |
 | Command | `cli/send.rs` in `meshyd` | `meshy send photo.jpg notes.txt laptop` |
 | Desktop | `cli/desktop.rs` in `meshyd`, `packaging/meshy-send.desktop` | `meshy send --ask`: a window to choose the device, and notifications |
+| Android, Rust | `files.rs` in `meshy-android` | Connects the service and `Sender` with Kotlin |
+| Android, Kotlin | `PhoneDownloads`, `ShareActivity`, `SendService`, `Outgoing`, `Notifications` | Storage, choosing the device, sending in the background, opening what was shared |
 
 ## Decisions
 
@@ -61,6 +63,27 @@ Made with the project owner in December 2026, unless something else is said.
 - PCManFM shows the `Tooltip` of an entry instead of its name if there is one (seen).
 - `notify-send` keeps the number of the notification to itself until somebody clicks, unless
   `stdbuf` makes it write at once (seen).
+
+## Android
+
+- **Received files go through Android's `MediaStore`,** marked as pending until they are complete.
+  That needs no permission from Android 10 on. Before, the app would need access to all files, so
+  Android 9 can only send.
+- **Sending is a foreground service** of the type `dataSync`, whose notification has the progress
+  and a button to cancel. Android gives it 6 hours a day from Android 15 on (from its docs).
+- **The share screen opens on top of the other app,** asks the hub at once whether the devices
+  are still right, and can turn little-meshy on.
+- Only `content:` addresses are sent. With a path, another app could name one of our own files.
+- Some apps hand over a stream instead of a file. It's copied first, because continuing after an
+  interruption needs a file. Text becomes a small `.txt` file.
+- The permission to read a shared file ends with the screen that got it, so it's handed on to
+  `SendService`, which keeps it until `stopSelf` with the id of that share.
+- **Doze doesn't stop a transfer.** Android counts an app with an open VPN as a "bound foreground
+  service", which keeps its network and its wake lock. Measured while receiving on an emulated
+  Android 16, at full speed in deep and light doze. The CPU of an emulator never sleeps, so a
+  real phone still has to be tried.
+- The app asks for the permission for notifications when it needs one the first time: when a file
+  is shared, or on its own screen once the phone takes files.
 
 ## Pitfalls
 

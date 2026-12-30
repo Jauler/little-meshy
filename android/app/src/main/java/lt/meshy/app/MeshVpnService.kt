@@ -12,10 +12,13 @@ import android.os.Build
 import android.util.Log
 import java.net.Inet4Address
 import java.util.concurrent.Executors
+import uniffi.meshy_android.Downloads
+import uniffi.meshy_android.FileSender
 import uniffi.meshy_android.MeshException
 import uniffi.meshy_android.MeshNode
 import uniffi.meshy_android.Overview
 import uniffi.meshy_android.Platform
+import uniffi.meshy_android.Receiving
 import uniffi.meshy_android.Reported
 import uniffi.meshy_android.Status
 import uniffi.meshy_android.TunnelSettings
@@ -61,12 +64,16 @@ class MeshVpnService : VpnService(), Platform {
         try {
             val running = node
             if (running != null) running.refresh()
-            else node = MeshNode.start(filesDir.path, this)
+            else node = MeshNode.start(filesDir.path, this, downloads())
             lastError = null
         } catch (e: MeshException.Failed) {
             fail(e.reason, startId)
         }
     }
+
+    /** Older versions can only send */
+    private fun downloads(): Downloads? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) PhoneDownloads(this) else null
 
     private fun fail(reason: String, startId: Int) {
         Log.e(TAG, "can't start: $reason")
@@ -162,6 +169,12 @@ class MeshVpnService : VpnService(), Platform {
 
         /** For the screen. Blocks as well. */
         fun overview(): Overview? = current?.node?.overview()
+
+        /** The devices that take files. Blocks as well. */
+        fun receivers(): List<Receiving> = current?.node?.receivers().orEmpty()
+
+        fun sendTo(device: String): FileSender = current?.node?.sendTo(device)
+            ?: throw MeshException.Failed("little-meshy is off")
 
         /** Sends the logs of the last hours, or keeps them until the next start. Blocks long. */
         fun report(text: String): Reported = current?.node?.report(text) ?: keepReport(text)

@@ -1,14 +1,15 @@
 #!/bin/sh
-# Runs an Android 11 phone without a screen. Its virtual device only lives as long as the
-# container.
+# Runs a phone without a screen. Its virtual device only lives as long as the container.
 set -eu
+# A folder in the SDK's system-images, such as android-30/google_apis
+image=$1
 mkdir -p /avd/phone.avd
-cat > /avd/phone.ini <<'I'
+cat > /avd/phone.ini <<I
 avd.ini.encoding=UTF-8
 path=/avd/phone.avd
-target=android-30
+target=${image%/*}
 I
-cat > /avd/phone.avd/config.ini <<'I'
+cat > /avd/phone.avd/config.ini <<I
 AvdId=phone
 PlayStore.enabled=false
 abi.type=x86_64
@@ -18,8 +19,8 @@ hw.ramSize=2048
 hw.lcd.width=480
 hw.lcd.height=800
 hw.lcd.density=160
-image.sysdir.1=system-images/android-30/google_apis/x86_64/
-tag.id=google_apis
+image.sysdir.1=system-images/$image/x86_64/
+tag.id=${image#*/}
 disk.dataPartition.size=2G
 I
 # Read all the time, because Android only keeps the last part. The app's Kotlin and Rust code

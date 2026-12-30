@@ -110,7 +110,7 @@ This is the one place where the layers don't separate cleanly:
 ## Android decisions
 
 - `VpnService` keeps the app alive while the tunnel is open, so there is no foreground
-  notification. Android starts the service again if the app dies.
+  notification, except while [files](files.md#android) are being sent. Android starts the service again if the app dies.
 - libtelio can't see network changes on Android. The app reports them, but only when an
   IPv4 address changed (`NetworkTracker`), because reconnecting interrupts connections.
 - Backups are off, since they would copy the private key.

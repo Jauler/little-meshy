@@ -3,6 +3,7 @@
 //! The app stays thin: it owns the screen, the files and the `VpnService`. Everything
 //! that needs a decision is in here or in meshy-core.
 
+mod files;
 mod log;
 mod os;
 
@@ -16,13 +17,17 @@ use meshy_core::engine::{self, Handle, Trigger};
 use meshy_core::hub::Invite;
 use meshy_core::manager::Service;
 use meshy_core::status;
-use meshy_services::Echo;
+use meshy_services::files::NAME as FILES;
+use meshy_services::{Echo, Files};
 use meshy_telio::{NativeSocket, Protector, Telio};
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 use tracing::{debug, warn};
 
+use crate::files::PhoneStorage;
 use os::Android;
+
+pub use crate::files::{Downloads, FileSender, Receiving, Sending};
 
 uniffi::setup_scaffolding!();
 
@@ -138,6 +143,8 @@ pub struct Overview {
     pub asking: bool,
     /// When the hub last answered, in milliseconds since 1970
     pub updated: Option<i64>,
+    /// The others can send files to this phone
+    pub receives_files: bool,
 }
 
 /// The network this device is in
@@ -268,13 +275,16 @@ fn milliseconds(time: SystemTime) -> Option<i64> {
 }
 
 /// What this device can do for the others
-fn services() -> Vec<Arc<dyn Service>> {
+fn services(downloads: Option<Arc<dyn Downloads>>) -> Vec<Arc<dyn Service>> {
+    let mut services: Vec<Arc<dyn Service>> = vec![];
+    if let Some(downloads) = downloads {
+        services.push(Arc::new(Files::new(PhoneStorage(downloads))));
+    }
     if cfg!(debug_assertions) {
         // For the tests
-        vec![Arc::new(Echo)]
-    } else {
-        vec![]
+        services.push(Arc::new(Echo));
     }
+    services
 }
 
 struct ProtectWith(Arc<dyn Platform>);
@@ -307,8 +317,13 @@ pub struct MeshNode {
 
 #[uniffi::export]
 impl MeshNode {
+    /// Without `downloads` it can't receive files
     #[uniffi::constructor]
-    pub fn start(folder: String, platform: Arc<dyn Platform>) -> Result<Arc<Self>, MeshError> {
+    pub fn start(
+        folder: String,
+        platform: Arc<dyn Platform>,
+        downloads: Option<Arc<dyn Downloads>>,
+    ) -> Result<Arc<Self>, MeshError> {
         let state = State::new(folder);
         if state.membership().map_err(MeshError::new)?.is_none() {
             return Err(MeshError::new(NOT_JOINED));
@@ -323,7 +338,8 @@ impl MeshNode {
         )
         .map_err(MeshError::new)?;
         let task = runtime.spawn(engine::run(inbox, telio, Android::new(platform)));
-        let session = runtime.block_on(Session::new(engine.clone(), state, services(), reports()?));
+        let services = services(downloads);
+        let session = runtime.block_on(Session::new(engine.clone(), state, services, reports()?));
         Ok(Arc::new(Self {
             engine,
             session: Arc::new(session.map_err(MeshError::new)?),
@@ -368,12 +384,14 @@ impl MeshNode {
         Some(match status {
             Some(status) => Overview {
                 connected: status.is_connected(),
+                receives_files: status.services.iter().any(|s| s.name == FILES),
                 problems: status.problems,
                 asking: contacted.asking,
                 updated,
             },
             None => Overview {
                 connected: false,
+                receives_files: false,
                 problems: contacted.problem.into_iter().collect(),
                 asking: contacted.asking,
                 updated,
@@ -385,6 +403,30 @@ impl MeshNode {
     pub fn status(&self) -> Option<Status> {
         let status = self.block_on(self.session.status()).ok()?.ok()?;
         status.map(Status::from)
+    }
+
+    /// The devices that files can be sent to
+    pub fn receivers(&self) -> Vec<Receiving> {
+        let status = self.block_on(self.session.status());
+        let Some(status) = status.ok().and_then(|s| s.ok()?) else {
+            return vec![];
+        };
+        let providers = status.providers.iter().filter(|p| p.name == FILES);
+        let others = providers.filter_map(|provider| {
+            let peer = status.peers.iter().find(|p| p.key == provider.member.key)?;
+            Some(Receiving {
+                name: peer.name.clone(),
+                offline: peer.link == status::Link::Offline,
+            })
+        });
+        others.collect()
+    }
+
+    pub fn send_to(&self, device: String) -> Result<Arc<FileSender>, MeshError> {
+        let running = self.running.lock().map_err(MeshError::new)?;
+        let (runtime, _) = running.as_ref().ok_or(MeshError::new("already stopped"))?;
+        let (handle, session) = (runtime.handle().clone(), self.session.clone());
+        Ok(Arc::new(FileSender::new(handle, session, device)))
     }
 
     /// Returns when the tunnel is closed

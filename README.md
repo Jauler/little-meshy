@@ -22,7 +22,7 @@ Releases have an Android app and Debian packages for amd64, arm64 and armhf, `me
 
 A device takes files once "Receive files" is turned on for it on the hub's page. To use `meshy` without root, also from the menu of the file manager PCManFM, join its group with `usermod -aG meshy <user>` and log in again. The menu needs the packages `zenity` and `libnotify-bin`.
 
-On Android, scan the QR code of the invite with the camera, or paste its code in the app.
+On Android, scan the QR code of the invite with the camera, or paste its code in the app. To send files, choose little-meshy behind the share button of any app.
 
 Everything else is set at the hub. Devices ask it for changes every 5 minutes, or at once
 with `meshy refresh`. Don't run `meshyd` next to the NordVPN app: both use 100.64.0.0/10.

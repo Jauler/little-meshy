@@ -240,10 +240,16 @@ class Phone(Node):
         wait_until(booted, 120, "the phone starts")
         online = lambda: self.run("ip route get 10.77.0.2", check=False).returncode == 0
         wait_until(online, 30, "the phone is online")
-        # The app has to work without them
-        self.run("pm disable-user --user 0 com.google.android.gms")
+        # The app has to work without them. Some versions of Android come without.
+        services = "com.google.android.gms"
+        if f"package:{services}\n" in self.run("pm list packages").stdout.replace("\r", ""):
+            self.run(f"pm disable-user --user 0 {services}")
+        # Other apps don't, and their complaints would cover ours
+        self.run("settings put global hide_error_dialogs 1")
         self.adb("install", "/apk/app-debug.apk")
         self.run(f"appops set {self.APP} ACTIVATE_VPN allow")
+        # Older versions don't have it
+        self.run(f"pm grant {self.APP} android.permission.POST_NOTIFICATIONS", check=False)
 
     def join(self, hub):
         self.app("join", invite=hub.invite(self.name))

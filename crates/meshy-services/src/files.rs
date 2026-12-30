@@ -57,6 +57,8 @@ pub trait Folder: Send + Sync + 'static {
     fn remove(&self, id: &str) -> io::Result<()>;
     /// Tells the person that these have arrived from a device. Never none.
     fn tell(&self, from: &str, names: &[String]);
+    /// For devices that would sleep while files arrive
+    fn stay_awake(&self, _on: bool) {}
 }
 
 pub struct Files {
@@ -106,6 +108,7 @@ async fn run(storage: Arc<dyn Storage>, mut context: Context) -> Result<(), Caus
     let mut connections = JoinSet::new();
     let mut telling = JoinSet::new();
     let mut batches = Batches::default();
+    let mut awake = None;
     let mut count = 0;
     loop {
         tokio::select! {
@@ -132,6 +135,7 @@ async fn run(storage: Arc<dyn Storage>, mut context: Context) -> Result<(), Caus
                 };
                 debug!(%from, member = member.name, "connected");
                 batches.connected(&member);
+                awake.get_or_insert_with(|| Awake::new(&folder));
                 let receiver = receiver.clone();
                 let connection = async move {
                     receiver.serve(stream, member.clone()).await;
@@ -147,6 +151,9 @@ async fn run(storage: Arc<dyn Storage>, mut context: Context) -> Result<(), Caus
                 }
                 context.status(format!("{count} received"));
                 let member = ended?;
+                if connections.is_empty() {
+                    awake = None;
+                }
                 if let Some(names) = batches.disconnected(&member) {
                     let folder = folder.clone();
                     telling.spawn_blocking(move || folder.tell(&member.name, &names));
@@ -163,6 +170,22 @@ async fn run(storage: Arc<dyn Storage>, mut context: Context) -> Result<(), Caus
                 receiver.remove_unfinished(receive::EXPIRY).await;
             }
         }
+    }
+}
+
+/// The device doesn't sleep while this exists
+struct Awake(Arc<dyn Folder>);
+
+impl Awake {
+    fn new(folder: &Arc<dyn Folder>) -> Self {
+        folder.stay_awake(true);
+        Self(folder.clone())
+    }
+}
+
+impl Drop for Awake {
+    fn drop(&mut self) {
+        self.0.stay_awake(false);
     }
 }
 

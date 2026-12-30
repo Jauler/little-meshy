@@ -15,4 +15,4 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ENV ANDROID_HOME=/sdk ANDROID_SDK_ROOT=/sdk ANDROID_AVD_HOME=/avd HOME=/root \
     PATH=/sdk/platform-tools:/sdk/emulator:/usr/sbin:/usr/bin:/sbin:/bin
 COPY emulator.sh /
-CMD ["/emulator.sh"]
+ENTRYPOINT ["/emulator.sh"]

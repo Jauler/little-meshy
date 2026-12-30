@@ -157,6 +157,11 @@ impl Session {
         self.reports.ask(text, status).await
     }
 
+    /// Who runs what
+    pub fn services(&self) -> &Manager {
+        &self.services
+    }
+
     pub fn refresh(&self) {
         self.contact.refresh();
     }

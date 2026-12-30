@@ -47,6 +47,7 @@ class MainActivity : Activity() {
         val hub: String,
         val detail: String,
         val settings: String,
+        val receivesFiles: Boolean = false,
     )
 
     private val folder by lazy { filesDir.path }
@@ -55,6 +56,9 @@ class MainActivity : Activity() {
     private lateinit var worker: ExecutorService
     private var shown: Shown? = null
     private var sheet: Dialog? = null
+
+    /** To tell about files. Once per start is enough. */
+    private var askedForNotifications = false
 
     private val panel by lazy { findViewById<View>(R.id.panel) }
     private val picture by lazy { findViewById<MeshPicture>(R.id.picture) }
@@ -154,7 +158,7 @@ class MainActivity : Activity() {
         val overview = MeshVpnService.overview()
         val look = if (overview?.connected == true) Look.CONNECTED else Look.CONNECTING
         val problems = overview?.problems.orEmpty().joinToString("\n") { it.sentence() }
-        return Shown(look, hub, problems.ifEmpty { address }, updated(overview))
+        return Shown(look, hub, problems.ifEmpty { address }, updated(overview), overview?.receivesFiles == true)
     }
 
     private fun updated(overview: Overview?): String {
@@ -165,12 +169,6 @@ class MainActivity : Activity() {
             else -> "Updated ${ago(System.currentTimeMillis() - updated)}"
         }
     }
-
-    private fun String.sentence() = replaceFirstChar(Char::uppercase)
-
-    /** The message of ours is for programmers */
-    private fun Throwable.reason() =
-        ((this as? MeshException.Failed)?.reason ?: message.orEmpty()).sentence()
 
     /** Setting the same again would draw the screen again. */
     private fun show(now: Shown) {
@@ -198,6 +196,10 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.refresh).isEnabled = look.isOn
         settings.text = now.settings
         showBarIcons(darkOnTop = !look.isOn)
+        if (now.receivesFiles && !askedForNotifications) {
+            askedForNotifications = true
+            askForNotifications(this, NOTIFICATIONS)
+        }
     }
 
     @Suppress("DEPRECATION") // the replacement needs Android 11
@@ -246,7 +248,7 @@ class MainActivity : Activity() {
             is Reported.Waiting ->
                 tell("Report saved", "It will be sent later, because ${it.why}.")
         }
-    }.onFailure { tell("Reporting failed", it.reason()) }
+    }.onFailure { tell("Reporting failed", it.reason().sentence()) }
 
     /** From the camera, or from any website, so nothing happens without asking. */
     private fun openLink(intent: Intent) {
@@ -281,7 +283,7 @@ class MainActivity : Activity() {
             result.onSuccess {
                 this.invite.setText("")
                 turnOn()
-            }.onFailure { tell("Joining failed", it.reason()) }
+            }.onFailure { tell("Joining failed", it.reason().sentence()) }
         }
     }
 
@@ -302,7 +304,7 @@ class MainActivity : Activity() {
             result.onFailure {
                 ask(
                     "Leave without the hub?",
-                    "${it.reason()}. It would keep listing this phone.",
+                    "${it.reason().sentence()}. It would keep listing this phone.",
                     "Leave anyway",
                     danger = true,
                 ) { leave(force = true) }
@@ -394,6 +396,7 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION") // see drawBehindBars()
     private companion object {
         const val CONSENT = 1
+        const val NOTIFICATIONS = 2
         const val UPDATE_MS = 1000L
         const val ASKING = "Asking the hub…"
         const val HOW_TO_JOIN = "Point your camera at the QR code of an invite and open the link."

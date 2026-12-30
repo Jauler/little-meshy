@@ -181,3 +181,127 @@ def test_the_page_shows_how_many_have_arrived(receiver, hub):
     time.sleep(1)
     receiver.refresh()
     wait_until(lambda: hub.service(receiver, "files")["status"] == "8 received", 10, "it does")
+
+
+DOWNLOADS = "/sdcard/Download"
+
+
+@pytest.fixture(scope="module")
+def taking_phone(phone, hub, mesh):
+    """The phone takes files too"""
+    wait_until(lambda: hub.service(phone, "files"), 20, "the phone offers the service")
+    hub.choose(phone, service="files")
+    phone.refresh()
+    wait_until(lambda: hub.usage(phone, "files") == "running", 20, "the service runs")
+    mesh[2].refresh()
+    wait_until(lambda: port(mesh[2], phone), 10, "the sender knows where it is")
+    yield phone
+    hub.choose(phone, enabled=False, service="files")
+
+
+def notifications(phone):
+    """The titles and texts of ours"""
+    dumped = phone.run("dumpsys notification --noredact").stdout
+    ours = [part for part in dumped.split("NotificationRecord(")[1:] if f"pkg={phone.APP}" in part]
+    lines = [line.strip() for part in ours for line in part.split("\n")]
+    return [line for line in lines if line.startswith(("android.title=", "android.text="))]
+
+
+def told(phone, text):
+    wait_until(lambda: any(text in line for line in notifications(phone)), 20, f"it tells {text}")
+
+
+def share(phone, device, *arguments):
+    """As if another app did it, up to the choice of the device"""
+    phone.run(f"am start -a android.intent.action.SEND -n {phone.APP}/lt.meshy.app.ShareActivity "
+              + " ".join(arguments))
+    choose(phone, device)
+
+
+def choose(phone, device):
+    wait_until(lambda: phone.says("device_name", device.name), 30, "the devices are listed")
+    phone.tap("device_name")
+
+
+def media(phone, name, size):
+    """A file of another app, and its address"""
+    phone.run(f"head -c {size} /dev/urandom > {DOWNLOADS}/{name}")
+    query = ("content query --uri content://media/external/file --projection _id "
+             f"--where \"_display_name='{name}'\"")
+    found = lambda: "_id=" in phone.run(query, check=False).stdout
+    wait_until(found, 20, "Android knows the file")
+    return "content://media/external/file/" + phone.run(query).stdout.strip().split("_id=")[1]
+
+
+def test_the_phone_receives_files(taking_phone, sender):
+    phone = taking_phone
+    sender.run("mkdir -p /tmp/p && echo one > '/tmp/p/a b.txt' && head -c 30000000 /tmp/large.bin > /tmp/p/x.mkv")
+    for _ in range(2):
+        sender.run(f"meshy send '/tmp/p/a b.txt' {phone.name}")
+    assert phone.run(f"cat '{DOWNLOADS}/a b.txt' '{DOWNLOADS}/a b (1).txt'").stdout == "one\none\n"
+    told(phone, f"A file from {sender.name}")
+    sender.run(f"meshy send /tmp/p/x.mkv '/tmp/p/a b.txt' {phone.name}")
+    told(phone, f"2 files from {sender.name}")
+    there = phone.run(f"sha256sum {DOWNLOADS}/x.mkv").stdout.split()[0]
+    assert there == checksum(sender, "/tmp/p/x.mkv")
+
+
+def test_nothing_is_left_when_sending_to_the_phone_stops(taking_phone, sender):
+    phone = taking_phone
+    unfinished = lambda: phone.run(f"ls -A {DOWNLOADS}").stdout.count(".pending-")
+    sender.run(f"(meshy send /tmp/large.bin {phone.name}; true) > /dev/null 2>&1 &")
+    wait_until(unfinished, 20, "a part has arrived")
+    sender.kill("meshy", "INT")
+    wait_until(lambda: not unfinished(), 10, "it's gone")
+
+
+def test_a_file_shared_on_the_phone_arrives(receiver, phone):
+    file = media(phone, "photo.jpg", 20 * MB)
+    share(phone, receiver, "-t image/jpeg --grant-read-uri-permission",
+          f"-d {file} --eu android.intent.extra.STREAM {file}")
+    told(phone, f"Sent to {receiver.name}")
+    there = phone.run(f"sha256sum {DOWNLOADS}/photo.jpg").stdout.split()[0]
+    assert checksum(receiver, f"{FOLDER}/photo.jpg") == there
+
+
+def test_cancelling_in_the_notification(receiver, phone):
+    file = media(phone, "film.bin", 600 * MB)
+    before = files(receiver)
+    share(phone, receiver, "-t video/mp4 --grant-read-uri-permission",
+          f"-d {file} --eu android.intent.extra.STREAM {file}")
+    try:
+        wait_until(lambda: part(receiver) > 10 * MB, 20, "a part has arrived")
+        phone.app("cancel")
+        wait_until(lambda: files(receiver) == before, 10, "nothing of it is left")
+        wait_until(lambda: "film.bin" not in str(notifications(phone)), 10, "the notification too")
+    finally:
+        phone.run(f"rm {DOWNLOADS}/film.bin")
+
+
+def test_a_shared_text_and_several_files_arrive(receiver, phone):
+    share(phone, receiver, "-t text/plain --es android.intent.extra.TEXT https://example.org/a")
+    text = lambda: receiver.run(f"cat {FOLDER}/Text*.txt", check=False).stdout
+    wait_until(lambda: text() == "https://example.org/a", 20, "the text arrives")
+    phone.app("share")
+    choose(phone, receiver)
+    both = lambda: receiver.run(f"cat {FOLDER}/one.txt {FOLDER}/two.txt", check=False).stdout
+    wait_until(lambda: both() == "one.txttwo.txt", 20, "both files arrive")
+    told(phone, "2 files")
+
+
+def test_sharing_turns_little_meshy_on(receiver, phone):
+    phone.stop()
+    phone.run(f"am start -a android.intent.action.SEND -n {phone.APP}/lt.meshy.app.ShareActivity "
+              "-t text/plain --es android.intent.extra.TEXT later")
+    phone.shows("share_text", "little-meshy is off")
+    phone.tap("share_action")
+    choose(phone, receiver)
+    text = lambda: receiver.run(f"cat {FOLDER}/Text*.txt", check=False).stdout
+    wait_until(lambda: "later" in text(), 30, "the text arrives")
+
+
+def test_the_screen_never_shares_our_own_files(phone):
+    """Another app could ask for the path of our key"""
+    phone.run(f"am start -a android.intent.action.SEND -n {phone.APP}/lt.meshy.app.ShareActivity "
+              f"-t text/plain --eu android.intent.extra.STREAM file:///data/data/{phone.APP}/files/key")
+    wait_until(lambda: "nothing to send" in phone.log(), 10, "it's refused")
