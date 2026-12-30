@@ -178,7 +178,7 @@ fn restarted(max: u32) -> Did {
 impl Test {
     fn want(&mut self, run: Option<Run>) {
         self.current.run = run.into_iter().collect();
-        self.manager.apply(&self.current);
+        self.manager.apply(&self.current, &secret(1));
     }
 
     fn enable(&mut self, max: u32) {
@@ -601,4 +601,38 @@ async fn asks_the_hub_again_but_not_too_often() {
     sleep(REFRESH).await;
     manager.refresh().await;
     assert_eq!(start.elapsed().as_secs(), 120);
+}
+
+#[tokio::test(start_paused = true)]
+async fn members_can_prove_that_they_said_something() {
+    let manager_of = |n: u8| {
+        let (manager, _runner) = new(vec![], Contact::default());
+        let current = Current {
+            mesh: network(&[1, 2]).mesh_for(&secret(n).public()).unwrap(),
+            settings: Settings::default(),
+            settings_id: "a".into(),
+            services: vec![],
+            run: vec![],
+            offers_id: None,
+        };
+        manager.apply(&current, &secret(n));
+        manager
+    };
+    let (one, two) = (manager_of(1), manager_of(2));
+    let [first, second] = [1, 2].map(|n| secret(n).public());
+    let said: &[&[u8]] = &[b"hello", b"7"];
+    let proof = one.prove(&name(), &second, said).unwrap();
+    assert!(two.is_proven(&name(), &first, said, &proof));
+
+    assert!(!two.is_proven(&name(), &first, &[b"hello7"], &proof));
+    let other = "other".parse().unwrap();
+    assert!(!two.is_proven(&other, &first, said, &proof));
+    let third = secret(3).public();
+    assert!(!two.is_proven(&name(), &third, said, &proof));
+    // It can't be sent back to where it came from
+    assert!(!one.is_proven(&name(), &second, said, &proof));
+
+    one.forget();
+    assert_eq!(one.prove(&name(), &second, said), None);
+    assert!(!one.is_proven(&name(), &second, said, &proof));
 }
