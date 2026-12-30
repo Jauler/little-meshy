@@ -2,6 +2,7 @@
 
 pub mod crash;
 pub mod linux;
+pub mod people;
 pub mod settings;
 pub mod socket;
 pub mod system;
