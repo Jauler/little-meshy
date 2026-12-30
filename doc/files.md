@@ -29,8 +29,7 @@ Made with the project owner in December 2026, unless something else is said.
   that isn't ours, to show that we follow the standard.
 - **On Linux files belong to one user,** chosen on the hub's page. By default that's the first
   one from `/etc/passwd` that people log in with, or root if there is none. The folder is what
-  the desktop uses for downloads, which has another name in some languages. (Proposed
-  to the project owner, not confirmed yet.)
+  the desktop uses for downloads, which has another name in some languages.
 - **`meshy send` transfers the files itself,** with the rights of whoever runs it. So `meshyd`
   never reads files for somebody else, and only says where the other device is.
 - **Refused if less than 1 GB would stay free,** counting what other files still need.
