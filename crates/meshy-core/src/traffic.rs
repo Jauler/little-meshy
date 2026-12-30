@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
-use crate::config::Node;
+use crate::config::MeshPeer;
 use crate::keys::PublicKey;
 use crate::status::Link;
 use crate::transport::Peer;
@@ -159,10 +159,11 @@ impl Meter {
     }
 
     /// Forgets those who aren't in `peers`, and the highest speeds
-    pub fn read(&mut self, peers: &[Node], links: &[Peer]) -> Traffic {
+    pub fn read(&mut self, peers: &[MeshPeer], links: &[Peer]) -> Traffic {
+        let peers = peers.iter().map(|p| &p.node);
         self.peers
-            .retain(|key, _| peers.iter().any(|p| p.key == *key));
-        let peers = peers.iter().map(|peer| {
+            .retain(|key, _| peers.clone().any(|p| p.key == *key));
+        let peers = peers.map(|peer| {
             let totals = self.peers.entry(peer.key).or_default();
             let seen = links.iter().find(|p| p.key == peer.key);
             PeerTraffic {
@@ -213,12 +214,18 @@ mod tests {
         }
 
         fn read(&mut self) -> PeerTraffic {
-            let nodes = network(&[2]).nodes;
+            let nodes = peers(2);
             self.meter
                 .read(&nodes, &[peer(Link::Direct)])
                 .peers
                 .remove(0)
         }
+    }
+
+    /// The network of device 1 and this one, as device 1 sees it
+    fn peers(n: u8) -> Vec<MeshPeer> {
+        let mesh = network(&[1, n]).mesh_for(&secret(1).public());
+        mesh.unwrap().peers
     }
 
     fn peer(link: Link) -> Peer {
@@ -275,7 +282,7 @@ mod tests {
     async fn only_peers_of_the_network_are_told() {
         let mut test = Test::new();
         test.count(0, Link::Relay, bytes(5, 5));
-        let nodes = network(&[3]).nodes;
+        let nodes = peers(3);
         let told = test.meter.read(&nodes, &[]);
         assert_eq!(told.peers.len(), 1);
         assert_eq!(told.peers[0].key, secret(3).public());

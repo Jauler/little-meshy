@@ -77,11 +77,25 @@ def test_changes_at_the_hub_arrive(phone, mesh, hub):
 
 
 def test_the_phone_uses_settings_from_the_hub(phone, mesh, hub):
-    hub.set_for(phone, direct="never")
+    hub.set_for(phone, extra={"direct": None})
     phone.refresh()
     wait_until(lambda: hub.applied(phone) == {"state": "applied"}, 30, "the hub knows")
     wait_until(lambda: mesh[0].link(phone) == "relay", 40, "it only uses the relay")
     assert_reachable(phone, mesh)
     hub.set_for(phone)
     phone.refresh()
+    wait_until(lambda: mesh[0].link(phone) == "direct", 60, "it connects directly again")
+
+
+def test_the_phone_treats_nodes_differently(phone, mesh, hub):
+    hub.direct("never", phone, mesh[0])
+    for node in one_by_one((phone, mesh[0])):
+        node.refresh()
+    relayed = lambda: phone.link(mesh[0]) == "relay" == mesh[0].link(phone)
+    wait_until(relayed, 40, "this pair only uses the relay")
+    assert phone.link(mesh[1]) == "direct" == mesh[1].link(phone)
+    assert_reachable(phone, mesh)
+    hub.direct("always", phone, mesh[0])
+    for node in one_by_one((phone, mesh[0])):
+        node.refresh()
     wait_until(lambda: mesh[0].link(phone) == "direct", 60, "it connects directly again")

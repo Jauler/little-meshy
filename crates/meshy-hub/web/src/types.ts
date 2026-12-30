@@ -4,7 +4,7 @@ export type Direct = "busy" | "always" | "never";
 
 export type Provider = "local" | "stun" | "upnp";
 
-export type Settings = { direct: Direct, 
+export type Settings = { 
 /**
  * How often the relay may wake the device
  */
@@ -14,7 +14,7 @@ relay_wake_minutes: number,
  */
 poll_minutes: number, providers: Array<Provider>, endpoint_interval_secs: number, upgrade_bytes_per_sec: number, idle_bytes_per_sec: number, idle_timeout_secs: number, keepalive_direct_secs: number, 
 /**
- * 0 turns it off, unless direct paths are always wanted
+ * 0 turns it off, except for peers with [`Direct::Always`]
  */
 keepalive_relayed_secs: number, 
 /**
@@ -62,7 +62,16 @@ last_seen: number | null,
 /**
  * Connected to the relay at this moment
  */
-on_relay: boolean, overrides: Partial<Settings>, applied: SettingsUse, 
+on_relay: boolean, overrides: Partial<Settings>, 
+/**
+ * When it uses direct paths to others, by their keys. Those that aren't in here do it
+ * while there is traffic. It's always the same at the other end.
+ */
+direct: Record<string, Direct>, 
+/**
+ * Counts for `overrides` and `direct`
+ */
+applied: SettingsUse, 
 /**
  * `None` if it hasn't said since the hub started
  */
@@ -99,6 +108,8 @@ steps: Array<Paths>,
  * All members, or the ones that a single member exchanged something with, as it sees it
  */
 devices: Array<DeviceTraffic>, };
+
+export type SetDirect = { direct: Direct, };
 
 export type NewInvite = { name: string, 
 /**

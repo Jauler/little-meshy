@@ -355,6 +355,7 @@ mod tests {
             last_seen,
             on_relay: n == 3,
             overrides: Default::default(),
+            direct: Default::default(),
             applied: api::SettingsUse::Unknown,
             links: None,
         };

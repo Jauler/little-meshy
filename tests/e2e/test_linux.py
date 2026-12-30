@@ -1,4 +1,5 @@
-from itertools import combinations, permutations
+import time
+from itertools import permutations
 
 from mesh import one_by_one, wait_until
 
@@ -70,7 +71,7 @@ def test_a_node_leaves_and_joins_again(mesh, hub):
     old = mesh[3].ip
     mesh[3].join(hub)
     assert mesh[3].ip != old
-    for node in one_by_one(mesh[:3]):
+    for node in one_by_one(mesh):
         node.refresh()
     wait_until(lambda: mesh[0].pings(mesh[3], 1), 30, "the node is back")
     assert mesh[0].run("pgrep -x meshyd").stdout == pid
@@ -91,7 +92,7 @@ def test_a_removed_node_is_told(mesh, hub):
 def test_settings_from_the_hub_are_used(mesh, hub):
     """With new features, meshyd has to start a new tunnel"""
     for node, others in ((mesh[0], mesh[1:]), (mesh[3], mesh[:3])):
-        hub.set_for(node, direct="never")
+        hub.set_for(node, extra={"direct": None})
         node.refresh()
         wait_until(lambda: hub.applied(node) == {"state": "applied"}, 20, "the hub knows")
         relayed = lambda: all(node.link(o) == "relay" == o.link(node) for o in others)
@@ -120,8 +121,10 @@ def test_settings_that_do_not_work_change_nothing(mesh, hub):
 
 def test_direct_paths_only_while_busy(mesh, hub):
     """What phones need, see doc/battery.md"""
-    hub.set(direct="busy", idle_timeout_secs=15, keepalive_direct_secs=25,
-            keepalive_relayed_secs=0)
+    # In this order, as nodes also ask the hub by themselves. With the settings alone, one would
+    # start a new tunnel, go direct to all others, and count as connected for 3 more minutes.
+    hub.direct("busy", *mesh)
+    hub.set(**hub.BATTERY)
     try:
         for node in one_by_one(mesh):
             node.refresh()
@@ -136,6 +139,64 @@ def test_direct_paths_only_while_busy(mesh, hub):
             assert_all_ping((a, b))
     finally:
         hub.set()
+        hub.direct("always", *mesh)
+        for node in one_by_one(mesh):
+            node.refresh()
+    wait_until(lambda: all_linked(mesh, "direct"), 60, "all are direct again")
+
+
+def test_pairs_can_differ(mesh, hub):
+    """One is always direct and one never, while all others only are when busy"""
+    kernel1, kernel2, neptun1, neptun2 = mesh
+    # In this order for the same reason as above
+    hub.direct("busy", *mesh)
+    hub.set(**hub.BATTERY)
+    try:
+        for node in one_by_one(mesh):
+            node.refresh()
+        wait_until(lambda: all_linked(mesh, "idle"), 60, "nobody talks")
+        interfaces = lambda: [n.run("cat /sys/class/net/meshy0/ifindex").stdout for n in mesh]
+        before = interfaces()
+        # A connection that has nothing to do with it
+        kernel1.run(f"ping -i 0.2 -c 100 {neptun2.ip} > /tmp/ping & sleep 0.1")
+
+        # Two of the kernel, where nothing comes up without a keepalive, and one of each
+        always = (kernel1, kernel2), (kernel2, neptun1)
+        for pair in always:
+            hub.direct("always", *pair)
+        hub.direct("never", neptun1, neptun2)
+        assert hub.applied(kernel1) == hub.applied(neptun2) == {"state": "waiting"}
+        for node in one_by_one(mesh):
+            node.refresh()
+        wait_until(lambda: all(all_linked(p, "direct") for p in always), 60, "without traffic")
+        assert all(hub.applied(n) == {"state": "applied"} for n in mesh)
+
+        neptun1.run(f"ping -i 0.1 -s 1000 {neptun2.ip} > /dev/null & sleep 0.1")
+        neptun2.run(f"ping -i 0.1 -s 1000 {neptun1.ip} > /dev/null & sleep 0.1")
+        # Longer than it takes to go direct when busy, and to go back when quiet
+        for _ in range(30):
+            time.sleep(1)
+            assert all(all_linked(p, "direct") for p in always)
+            assert all_linked((neptun1, neptun2), "relay")
+        assert kernel1.link(neptun1) == "idle"
+        assert ", 0% packet loss" in kernel1.run("cat /tmp/ping").stdout
+        assert interfaces() == before
+        assert_all_ping(mesh)
+
+        # And back, again without a new tunnel
+        hub.direct("busy", *mesh)
+        for node in one_by_one(mesh):
+            node.refresh()
+        busy = lambda: all_linked((neptun1, neptun2), "direct")
+        wait_until(busy, 60, "a pair may go direct again")
+        quiet = lambda: all(all_linked(p, "relay") for p in always)
+        wait_until(quiet, 60, "quiet pairs are back on the relay")
+        assert interfaces() == before
+    finally:
+        for node in (neptun1, neptun2):
+            node.run("pkill ping", check=False)
+        hub.set()
+        hub.direct("always", *mesh)
         for node in one_by_one(mesh):
             node.refresh()
     wait_until(lambda: all_linked(mesh, "direct"), 60, "all are direct again")

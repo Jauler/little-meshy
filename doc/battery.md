@@ -12,9 +12,8 @@ Traffic sent by other nodes wakes the phone just as much, so settings only help 
 **all** nodes use them.
 
 Devices get these settings from [the hub](hub.md), and they are its defaults. `Settings` in
-meshy-core turns them into the features below. With direct paths "always", it adds a
-keepalive through the relay: libtelio looks for a direct path only once a peer is connected,
-and without traffic nothing else connects it (seen in E2E).
+meshy-core turns them into the features below. Single pairs of devices can use direct paths
+always or never instead, see [below](#always-or-never-for-single-pairs).
 
 ## Measured
 
@@ -173,6 +172,28 @@ Things to know:
 - **All nodes need it.** Pings from a node without it keep the path direct.
 - A plain `ping` once per second is 256 B/s, so it goes direct after a few seconds.
 - A hub on which someone has saved settings keeps its old limit, see [hub.md](hub.md).
+
+### Always or never for single pairs
+
+Each peer has a mode in libtelio's mesh configuration, `direct_mode`: on demand, always or
+never. Also our patch. The hub sends it with the network, the same to both ends.
+
+- **It replaced a setting for whole devices.** There, one device with "always" woke all others.
+  Now only the two devices of the pair pay for it: the checks of a direct path every 25 s, each of
+  which keeps a phone's modem on for about 10 s.
+- **It's part of the peer and not of the features**, because libtelio applies changes to peers
+  while it runs. Features need a new tunnel, which interrupts every connection.
+- **"Always" adds a keepalive through the relay**, only for that peer and only until the path is
+  direct. libtelio looks for a direct path only once a peer is connected, and without traffic
+  nothing else connects it (seen in E2E). It uses the interval for direct paths, unless
+  there is one for relayed ones.
+- **While a pair can't connect directly, "always" keeps trying**, so the keepalives and STUN
+  stay on. That costs as much as a direct path.
+- **"Never" also ignores the other end's requests**, and holds while the relay is down.
+- **`on_demand` has to be on**, or libtelio ignores the modes.
+- **Both ends need a version that knows the modes.** An older one treats every pair as "on
+  demand": it keeps moving an "always" pair back to the relay, and keeps trying to go direct
+  with a "never" pair (read in code).
 - `idle_timeout_secs` is at least 15, because relayed packets are ignored for that long
   after an upgrade. `idle_bytes_per_sec` can't be above `upgrade_bytes_per_sec`.
 - **A relay connection that died silently is now worse**: a quiet node can't be reached

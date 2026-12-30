@@ -4,6 +4,7 @@ import json
 import subprocess
 import time
 import xml.etree.ElementTree as ElementTree
+from itertools import combinations
 from pathlib import Path
 
 HERE = Path(__file__).parent
@@ -80,10 +81,14 @@ listen = \"0.0.0.0:8080\"
 allow_http = true
 log = \"debug\"
 """
-    # Direct paths all the time, and quick to notice a dead one
-    SETTINGS = {"direct": "always", "providers": ["local"], "endpoint_interval_secs": 5,
-                "keepalive_direct_secs": 5,
-                "keepalive_relayed_secs": 5, "poll_minutes": 1}
+    # Quick to notice a dead path
+    SETTINGS = {"providers": ["local"], "endpoint_interval_secs": 5,
+                "keepalive_direct_secs": 5, "keepalive_relayed_secs": 5, "poll_minutes": 1,
+                # The hub wants more than what the checks of a direct path need
+                "upgrade_bytes_per_sec": 200, "idle_bytes_per_sec": 150}
+    # What phones need, see doc/battery.md, but going back to the relay sooner
+    BATTERY = {"keepalive_direct_secs": 25, "keepalive_relayed_secs": 0,
+               "upgrade_bytes_per_sec": 120, "idle_bytes_per_sec": 100, "idle_timeout_secs": 15}
 
     def start(self):
         self.run(f'printf "{self.CONFIG}" > /tmp/hub.toml')
@@ -101,8 +106,14 @@ log = \"debug\"
         self.run(f"meshy-hub remove {node.name}")
 
     def member(self, node):
-        members = json.loads(self.run("meshy-hub list --json").stdout)["members"]
-        return next((m for m in members if m["name"] == node.name), None)
+        return next((m for m in self.members() if m["name"] == node.name), None)
+
+    def members(self):
+        return json.loads(self.run("meshy-hub list --json").stdout)["members"]
+
+    def key(self, node):
+        """As in addresses"""
+        return self.member(node)["key"].translate({43: "-", 47: "_", 61: None})
 
     def put(self, path, value):
         self.run(f"curl -sS --fail-with-body --unix-socket /run/meshy-hub.sock -X PUT "
@@ -115,8 +126,12 @@ log = \"debug\"
 
     def set_for(self, node, **values):
         """What a node does differently"""
-        key = self.member(node)["key"].translate({43: "-", 47: "_", 61: None})
-        self.put(f"members/{key}/settings", values)
+        self.put(f"members/{self.key(node)}/settings", values)
+
+    def direct(self, mode, *nodes):
+        """When each pair of these nodes uses a direct path"""
+        for a, b in combinations(nodes, 2):
+            self.put(f"members/{self.key(a)}/direct/{self.key(b)}", {"direct": mode})
 
     def applied(self, node):
         return self.member(node)["applied"]
@@ -130,7 +145,7 @@ log = \"debug\"
         reported = lambda: (self.member(node)["links"] or {}).get("reported_at", 0) >= now
         wait_until(reported, 20, f"{node} reports its traffic")
         keys = [self.member(n)["key"] for n in (node, peer)]
-        whose = keys[0].translate({43: "-", 47: "_", 61: None})
+        whose = self.key(node)
         answer = self.run("curl -sS --fail-with-body --unix-socket /run/meshy-hub.sock "
                           f"'http://hub/v1/traffic?hours=2&member={whose}'").stdout
         found = [d for d in json.loads(answer)["devices"] if d["key"] == keys[1]]
@@ -154,7 +169,14 @@ class Node(Container):
 
     def join(self, hub):
         self.run(f"echo {hub.invite(self.name)} | meshy join")
+        self.joined(hub)
+
+    def joined(self, hub):
+        """Most tests want direct paths without traffic. All nodes have to ask the hub for it."""
         self.ip = hub.member(self)["ip"]
+        for other in hub.members():
+            if other["name"] != self.name:
+                hub.direct("always", self, Node(other["name"]))
 
     def refresh(self):
         self.run("meshy refresh")
@@ -202,7 +224,7 @@ class Phone(Node):
     def join(self, hub):
         self.app("join", invite=hub.invite(self.name))
         wait_until(lambda: hub.member(self), 20, "the phone joins")
-        self.ip = hub.member(self)["ip"]
+        self.joined(hub)
 
     def refresh(self):
         self.app("on")

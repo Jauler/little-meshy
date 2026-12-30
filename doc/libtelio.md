@@ -44,6 +44,7 @@ On the `meshy` branch. All could go upstream.
 | Take port 0 of kernel WireGuard as no port | Same |
 | Make client TCP keepalive to DERP configurable | Battery, see [battery.md](battery.md). Off unless set |
 | Connect directly only to peers with enough traffic | Battery, same. Off unless set |
+| Let single peers be connected directly always or never | See [battery.md](battery.md#always-or-never-for-single-pairs). A field of `config::Peer`, on demand unless set |
 | Upgrade busy peers of kernel WireGuard without relayed keepalives | Two Linux machines stayed on the relay, see [past_bugs](past_bugs/linux-pairs-stay-relayed.md) |
 | Keep private and preshared keys out of the log | Written at debug level: to WireGuard in every build, from it in debug builds. `Hidden` still shows names and addresses in debug builds |
 | Tell the bytes exchanged with each peer | For the hub's web page, see [hub.md](hub.md#traffic-and-paths). Only adds `Device::peer_traffic` |

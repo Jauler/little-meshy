@@ -71,9 +71,12 @@ There are two nodes per adapter, so every combination is covered. `meshyd` is st
 `docker exec` and not as the container's command: killing it then leaves its interface
 behind, as a crash on a real machine does.
 
-The nodes join a real `meshy-hub`, which is also their relay. Its settings make direct paths
-permanent and dead ones noticed quickly; `Hub.SETTINGS` in `mesh.py`. Tests for the battery
-settings change them and put them back.
+The nodes join a real `meshy-hub`, which is also their relay. Its settings let them notice dead
+paths quickly (`Hub.SETTINGS` in `mesh.py`), and every node that joins gets permanent direct
+paths to all others (`Node.joined`). Tests for the battery settings change both and put them back.
+
+Nodes also ask the hub by themselves every minute, so one can do it between two changes a test
+makes at the hub. Order them so that a node with only the first one does no harm.
 
 Let nodes connect one by one, with `one_by_one` in `mesh.py`. When both ends start a handshake
 at the same moment, each cancels the other's, and the 5 s keepalive of these tests can keep

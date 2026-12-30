@@ -1,5 +1,6 @@
 //! Members, invites and settings, kept in the [database](crate::db).
 
+mod pairs;
 mod traffic;
 
 use std::collections::HashMap;
@@ -74,6 +75,8 @@ pub enum Refused {
     NotFound,
     #[error("these settings don't work: {0}")]
     BadSettings(String),
+    #[error("a pair is two different devices")]
+    SameDevice,
     #[error("nobody transfers that much")]
     BadTraffic,
     #[error("the database doesn't work: {0}")]
@@ -289,6 +292,7 @@ impl Store {
         });
         Ok(Network {
             nodes: nodes.collect(),
+            pairs: pairs::pairs(&self.db)?,
             relays: vec![relay.clone()],
         })
     }

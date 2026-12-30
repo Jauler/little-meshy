@@ -6,11 +6,11 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use telio_core::crypto::PublicKey;
-use telio_core::telio_model::config::{Config, Peer, PeerBase, RelayState, Server};
+use telio_core::telio_model::config::{Config, DirectMode, Peer, PeerBase, RelayState, Server};
 use telio_core::telio_model::features::{Features, PathType};
 use telio_core::telio_model::mesh;
 
-use meshy_core::config::{Mesh, Node, Relay, STUN_PORT};
+use meshy_core::config::{Direct, Mesh, MeshPeer, Node, Relay, STUN_PORT};
 use meshy_core::status::Link;
 use meshy_core::traffic::Bytes;
 use meshy_core::{keys, transport};
@@ -40,9 +40,14 @@ fn base(node: &Node) -> PeerBase {
     }
 }
 
-fn peer_config(node: &Node) -> Peer {
+fn peer_config(peer: &MeshPeer) -> Peer {
     Peer {
-        base: base(node),
+        base: base(&peer.node),
+        direct_mode: match peer.direct {
+            Direct::Busy => DirectMode::OnDemand,
+            Direct::Always => DirectMode::Always,
+            Direct::Never => DirectMode::Never,
+        },
         is_local: true,
         // Only takes effect with libtelio's firewall, which isn't built in
         allow_incoming_connections: true,
@@ -129,7 +134,7 @@ impl ConnectedRelays {
 mod tests {
     use super::*;
     use meshy_core::config::Stun;
-    use meshy_core::settings::{Direct, Settings};
+    use meshy_core::settings::Settings;
 
     fn node(n: u8) -> Node {
         Node {
@@ -171,31 +176,35 @@ mod tests {
 
     #[test]
     fn libtelio_knows_all_our_settings() {
-        for direct in [Direct::Busy, Direct::Always, Direct::Never] {
-            let ours = Settings {
-                direct,
-                keepalive_relayed_secs: 25,
-                multicast: true,
-                ..Default::default()
-            };
-            let ours = ours.features();
-            let theirs = features(&ours).unwrap();
-            let theirs = serde_json::to_value(theirs).unwrap();
-            assert_contains(&theirs, &ours, "");
-        }
+        let ours = Settings {
+            keepalive_relayed_secs: 25,
+            multicast: true,
+            ..Default::default()
+        };
+        let ours = ours.features();
+        let theirs = features(&ours).unwrap();
+        let theirs = serde_json::to_value(theirs).unwrap();
+        assert_contains(&theirs, &ours, "");
         assert!(features(&serde_json::json!({"wireguard": 5})).is_err());
     }
 
     #[test]
     fn the_whole_mesh_is_handed_over() {
+        let peer = |(n, direct)| MeshPeer {
+            node: node(n),
+            direct,
+        };
+        let peers = [(2, Direct::Busy), (3, Direct::Always), (4, Direct::Never)];
         let config = config(&Mesh {
             node: node(1),
-            peers: vec![node(2), node(3)],
+            peers: peers.map(peer).into(),
             relays: vec![relay(8, true), relay(9, false)],
         });
         assert_eq!(config.this.public_key.0, [1; 32]);
         let peers = config.peers.unwrap();
-        assert_eq!(peers.len(), 2);
+        let modes: Vec<_> = peers.iter().map(|p| p.direct_mode).collect();
+        use DirectMode::*;
+        assert_eq!(modes, [OnDemand, Always, Never]);
         assert_eq!(peers[1].public_key.0, [3; 32]);
         assert_eq!(peers[1].ip_addresses, Some(vec![node(3).ip.into()]));
 

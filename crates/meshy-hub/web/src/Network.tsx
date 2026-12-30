@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Data } from "./api";
 import { Dot } from "./App";
+import { directOf } from "./DirectPaths";
 import { bytes, percent, seen, span } from "./text";
 import { LINKS, useTraffic } from "./Traffic";
 import type { Bytes, Link, MemberInfo, PairTraffic } from "./types";
@@ -150,6 +151,7 @@ function Map({ members, pairs, chosen, choose }: MapProps) {
 
 function Peer({ from, to, pair }: { from: MemberInfo; to: MemberInfo; pair: Pair }) {
   const own = pair.link === "offline" ? undefined : reported(from, to);
+  const direct = directOf(from, to);
   return (
     <li>
       <div>
@@ -162,6 +164,7 @@ function Peer({ from, to, pair }: { from: MemberInfo; to: MemberInfo; pair: Pair
           <span className={`swatch ${swatch(pair.link)}`} />
           {pair.link ? LINKS[pair.link].name : "Not reported"}
         </span>
+        {direct !== "busy" && <small>Set to {direct} go direct</small>}
       </div>
       <div className="number-cell">
         <strong>{pair.data > 0 ? bytes(pair.data) : "–"}</strong>

@@ -152,7 +152,7 @@ async fn a_device_joins_and_sees_the_network() {
     let mesh = answer.json::<Current>().mesh;
     assert_eq!(mesh.node, node);
     assert_eq!(mesh.peers.len(), 1);
-    assert_eq!(mesh.peers[0].key, phone.public());
+    assert_eq!(mesh.peers[0].node.key, phone.public());
     assert_eq!(mesh.relays, std::slice::from_ref(&test.hub.relay_address));
 }
 
@@ -431,7 +431,7 @@ async fn members_get_their_settings_and_report_back() {
     let answer = test.admin(Method::PUT, "/v1/settings", Some(all)).await;
     assert_eq!(answer.status, 204);
     let own = format!("{}/settings", path(&phone));
-    let values = json!({"direct": "never"});
+    let values = json!({"multicast": true});
     let answer = test.admin(Method::PUT, &own, Some(values)).await;
     assert_eq!(answer.status, 204);
 
@@ -439,20 +439,23 @@ async fn members_get_their_settings_and_report_back() {
         let answer = test.device(Method::GET, "/v1/network", Some(key));
         async {
             let current = answer.await.json::<Current>();
-            assert_eq!(current.settings_id, current.settings.id());
+            assert_eq!(
+                current.settings_id,
+                current.settings.id(&current.mesh.peers)
+            );
             current.settings
         }
     };
     let of_phone = settings(&phone).await;
     assert_eq!(of_phone.poll_minutes, 15);
-    assert_eq!(of_phone.features()["direct"], Value::Null);
+    assert_eq!(of_phone.features()["multicast"], true);
     let of_laptop = settings(&laptop).await;
-    assert_ne!(of_laptop.features()["direct"], Value::Null);
+    assert_eq!(of_laptop.features()["multicast"], false);
 
     let applied = || async {
         let list = test.admin(Method::GET, "/v1/members", None).await;
         let list: Vec<MemberInfo> = list.json();
-        assert_eq!(list[0].overrides["direct"], "never");
+        assert_eq!(list[0].overrides["multicast"], true);
         list[0].applied.clone()
     };
     let report = |whose: &SecretKey, id: &str, problem: Option<&str>| {
@@ -465,7 +468,7 @@ async fn members_get_their_settings_and_report_back() {
         }
     };
     assert_eq!(applied().await, SettingsUse::Unknown);
-    let id = of_phone.id();
+    let id = of_phone.id(&[]);
     for (id, problem, expected) in [
         ("older", None, SettingsUse::Waiting),
         (&*id, None, SettingsUse::Applied),
@@ -483,6 +486,76 @@ async fn members_get_their_settings_and_report_back() {
     report(&laptop, &id, None).await.failed(403);
     test.admin(Method::DELETE, &path(&phone), None).await;
     assert!(test.hub.reports().is_empty());
+}
+
+#[tokio::test]
+async fn a_choice_for_a_pair_reaches_both_devices() {
+    let test = TestHub::new();
+    let keys = [
+        test.member("phone").await,
+        test.member("laptop").await,
+        test.member("nas").await,
+    ];
+    let [phone, laptop, nas] = &keys;
+    let set = |one: &SecretKey, other: PublicKey, direct: &str| {
+        let path = format!("{}/direct/{}", path(one), other.to_url());
+        let (test, body) = (&test, Some(json!({ "direct": direct })));
+        async move { test.admin(Method::PUT, &path, body).await }
+    };
+    let current = |key| {
+        let answer = test.device(Method::GET, "/v1/network", Some(key));
+        async { answer.await.json::<Current>() }
+    };
+    let before = [current(phone).await, current(laptop).await];
+    let of_nas = current(nas).await;
+
+    assert_eq!(set(laptop, phone.public(), "always").await.status, 204);
+    for (own, other, before) in [(phone, laptop, &before[0]), (laptop, phone, &before[1])] {
+        let now = current(own).await;
+        assert_ne!(now.settings_id, before.settings_id);
+        assert_eq!(now.settings, before.settings);
+        for peer in now.mesh.peers {
+            let is_other = peer.node.key == other.public();
+            let expected = if is_other {
+                Direct::Always
+            } else {
+                Direct::Busy
+            };
+            assert_eq!(peer.direct, expected);
+        }
+    }
+    assert_eq!(current(nas).await, of_nas);
+
+    let list = || async {
+        let list = test.admin(Method::GET, "/v1/members", None).await;
+        list.json::<Vec<MemberInfo>>()
+    };
+    let members = list().await;
+    assert_eq!(
+        members[0].direct,
+        [(laptop.public(), Direct::Always)].into()
+    );
+    assert_eq!(members[1].direct, [(phone.public(), Direct::Always)].into());
+    assert!(members[2].direct.is_empty());
+
+    // The one before isn't enough any more
+    for (current, expected) in [
+        (&before[0], SettingsUse::Waiting),
+        (&current(phone).await, SettingsUse::Applied),
+    ] {
+        let report = Report {
+            settings: current.settings_id.clone(),
+            problem: None,
+        };
+        test.hub.reports().insert(phone.public(), report);
+        assert_eq!(list().await[0].applied, expected);
+    }
+
+    assert_eq!(set(phone, laptop.public(), "busy").await.status, 204);
+    assert_eq!(current(phone).await, before[0]);
+    set(phone, phone.public(), "always").await.failed(400);
+    set(phone, laptop.public(), "often").await.failed(400);
+    set(phone, [9; 32].into(), "always").await.failed(404);
 }
 
 #[tokio::test]
@@ -571,7 +644,7 @@ async fn the_web_page_cannot_be_used_by_other_websites() {
 fn the_web_page_knows_the_current_types() {
     use crate::links::PeerLink;
     use crate::store::{DeviceTraffic, Paths};
-    use meshy_core::settings::{Direct, Provider};
+    use meshy_core::settings::Provider;
     use meshy_core::traffic::Bytes;
     use ts_rs::{Config, TS};
     let config = Config::default();
@@ -590,6 +663,7 @@ fn the_web_page_knows_the_current_types() {
         DeviceTraffic::decl(&config),
         PairTraffic::decl(&config),
         History::decl(&config),
+        SetDirect::decl(&config),
         NewInvite::decl(&config),
         OpenInvite::decl(&config),
         qr::Drawing::decl(&config),

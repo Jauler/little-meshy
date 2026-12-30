@@ -25,7 +25,7 @@ use axum::{Json, Router};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use hyper::upgrade::OnUpgrade;
 use hyper_util::rt::TokioIo;
-use meshy_core::config::{self, Node};
+use meshy_core::config::{self, Direct, Mesh, Node};
 use meshy_core::hub::{authenticate, Current, Invite, InviteSecret, Join, Problem, Report};
 use meshy_core::keys::{PublicKey, SecretKey};
 use meshy_core::settings::{Overrides, Settings};
@@ -138,6 +138,11 @@ pub struct MemberInfo {
     pub on_relay: bool,
     #[cfg_attr(test, ts(type = "Partial<Settings>"))]
     pub overrides: Overrides,
+    /// When it uses direct paths to others, by their keys. Those that aren't in here do it
+    /// while there is traffic. It's always the same at the other end.
+    #[cfg_attr(test, ts(type = "Record<string, Direct>"))]
+    pub direct: BTreeMap<PublicKey, Direct>,
+    /// Counts for `overrides` and `direct`
     pub applied: SettingsUse,
     /// `None` if it hasn't said since the hub started
     pub links: Option<Links>,
@@ -150,6 +155,14 @@ pub struct NewInvite {
     pub name: String,
     /// How long it can be used, at most a week. Without it, as set for the hub.
     pub hours: Option<u32>,
+}
+
+/// When two devices use a direct path
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SetDirect {
+    pub direct: Direct,
 }
 
 /// Settings that someone is editing
@@ -208,9 +221,10 @@ impl Failure {
 impl From<Refused> for Failure {
     fn from(refused: Refused) -> Self {
         let status = match &refused {
-            Refused::BadName | Refused::BadSettings(_) | Refused::BadTraffic => {
-                StatusCode::BAD_REQUEST
-            }
+            Refused::BadName
+            | Refused::BadSettings(_)
+            | Refused::SameDevice
+            | Refused::BadTraffic => StatusCode::BAD_REQUEST,
             Refused::UnknownInvite => StatusCode::FORBIDDEN,
             Refused::NotFound => StatusCode::NOT_FOUND,
             Refused::NameTaken(_) | Refused::NoAddress | Refused::AlreadyMember => {
@@ -408,10 +422,11 @@ async fn network(
         // It was a member a moment ago
         let member = store.member(&caller)?.ok_or_else(Failure::unauthorized)?;
         let mesh = store.network(&hub.relay_address)?.mesh_for(&caller);
+        let mesh = mesh.map_err(|_| Failure::unauthorized())?;
         let settings = store.settings_of(&member)?;
         Current {
-            mesh: mesh.map_err(|_| Failure::unauthorized())?,
-            settings_id: settings.id(),
+            settings_id: settings.id(&mesh.peers),
+            mesh,
             settings,
         }
     };
@@ -452,6 +467,7 @@ pub fn admin_routes(prefix: &str) -> Router<Arc<Hub>> {
         .route(&at("members"), get(list_members))
         .route(&at("members/{key}"), delete(remove_member))
         .route(&at("members/{key}/settings"), put(set_overrides))
+        .route(&at("members/{key}/direct/{other}"), put(set_direct))
         .route(&at("traffic"), get(traffic))
         .route(&at("traffic/pairs"), get(traffic_of_pairs))
         .route(&at("settings"), settings)
@@ -469,10 +485,10 @@ async fn hub_info(State(hub): Shared) -> Json<HubInfo> {
     })
 }
 
-fn applied(report: Option<&Report>, wanted: &Settings) -> SettingsUse {
+fn applied(report: Option<&Report>, wanted: &str) -> SettingsUse {
     match report {
         None => SettingsUse::Unknown,
-        Some(report) if report.settings != wanted.id() => SettingsUse::Waiting,
+        Some(report) if report.settings != wanted => SettingsUse::Waiting,
         Some(Report { problem: None, .. }) => SettingsUse::Applied,
         Some(Report {
             problem: Some(problem),
@@ -495,7 +511,7 @@ async fn set_settings(
     let settings = Settings::default().with(&read(body)?);
     let settings = settings.map_err(|e| Failure::new(StatusCode::BAD_REQUEST, e))?;
     hub.store().set_settings(settings.clone())?;
-    info!(id = settings.id(), "new settings for all devices");
+    info!("new settings for all devices");
     debug!(?settings);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -508,6 +524,23 @@ async fn set_overrides(
     let member = hub.store().set_overrides(&read_key(&key)?, read(body)?)?;
     let differs: Vec<_> = member.overrides.keys().collect();
     info!(name = member.name, ?differs, "new settings for one device");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn set_direct(
+    State(hub): Shared,
+    Path((key, other)): Path<(String, String)>,
+    body: Result<Json<SetDirect>, JsonRejection>,
+) -> Result<StatusCode, Failure> {
+    let devices = [read_key(&key)?, read_key(&other)?];
+    let SetDirect { direct } = read(body)?;
+    let [one, other] = hub.store().set_direct(devices, direct)?;
+    info!(
+        one = one.name,
+        other = other.name,
+        ?direct,
+        "new choice for a pair"
+    );
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -540,8 +573,12 @@ async fn check_settings(
 async fn list_members(State(hub): Shared) -> Result<Json<Vec<MemberInfo>>, Failure> {
     let store = hub.store();
     let (reports, links) = (hub.reports(), hub.links());
+    let network = store.network(&hub.relay_address)?;
     let members = store.members()?.into_iter().map(|(member, last_seen)| {
-        let wanted = store.settings_of(&member)?;
+        let mesh = network.mesh_for(&member.key);
+        let Mesh { peers, .. } = mesh.map_err(|_| Refused::NotFound)?;
+        let wanted = store.settings_of(&member)?.id(&peers);
+        let special = peers.iter().filter(|p| p.direct != Direct::default());
         Ok(MemberInfo {
             name: member.name,
             ip: member.ip,
@@ -550,6 +587,7 @@ async fn list_members(State(hub): Shared) -> Result<Json<Vec<MemberInfo>>, Failu
             last_seen,
             on_relay: hub.relay.is_connected(&member.key),
             overrides: member.overrides,
+            direct: special.map(|p| (p.node.key, p.direct)).collect(),
             applied: applied(reports.get(&member.key), &wanted),
             links: links.get(&member.key).map(|r| r.links.clone()),
         })

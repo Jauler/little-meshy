@@ -1,7 +1,7 @@
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { memberPath, message, request } from "./api";
 import { sentence } from "./text";
-import type { Checked, Direct, Draft, MemberInfo, Provider, Settings } from "./types";
+import type { Checked, Draft, MemberInfo, Provider, Settings } from "./types";
 
 type Key = keyof Settings;
 type Values = Partial<Settings>;
@@ -13,16 +13,6 @@ type Props = {
   refresh: () => Promise<void>;
 };
 
-const DIRECT: [Direct, string][] = [
-  ["busy", "When busy"],
-  ["always", "Always"],
-  ["never", "Never"],
-];
-const DIRECT_HELP = {
-  busy: "Goes direct while there is traffic, otherwise rests on the relay.",
-  always: "Starts faster, but keeps a phone’s modem awake.",
-  never: "Everything goes through the relay.",
-};
 const PROVIDERS: [Provider, string][] = [
   ["local", "Local network"],
   ["stun", "STUN"],
@@ -49,7 +39,7 @@ function parseExtra(text: string): Settings["extra"] | string {
   }
 }
 
-function Choice<T extends string | number | boolean>(props: {
+export function Choice<T extends string | number | boolean>(props: {
   label: string;
   value: T;
   options: [T, string][];
@@ -249,18 +239,6 @@ export function SettingsForm({ all, member, members, refresh }: Props) {
       <section className="panel group">
         <h2>Connection</h2>
         {row(
-          "direct",
-          "Direct paths",
-          DIRECT_HELP[values.direct],
-          "",
-          <Choice
-            label="Direct paths"
-            value={values.direct}
-            options={DIRECT}
-            pick={(v) => set("direct", v)}
-          />,
-        )}
-        {row(
           "relay_wake_minutes",
           "The relay may wake it every",
           "Longer saves battery, but a dead connection is noticed later.",
@@ -298,84 +276,73 @@ export function SettingsForm({ all, member, members, refresh }: Props) {
         </button>
         {open && (
           <div className="group">
-            {values.direct === "busy" && (
-              <>
-                <h3>When a device counts as busy</h3>
-                {number(
-                  "upgrade_bytes_per_sec",
-                  "Go direct from",
-                  "Sent and received together, averaged over 10 seconds.",
-                  "direct.on_demand.upgrade_bytes_per_sec",
-                  "bytes per second",
-                )}
-                {number(
-                  "idle_bytes_per_sec",
-                  "Quiet below",
-                  "In between the two it stays on its current path.",
-                  "direct.on_demand.idle_bytes_per_sec",
-                  "bytes per second",
-                )}
-                {number(
-                  "idle_timeout_secs",
-                  "Back to the relay after being quiet for",
-                  "",
-                  "direct.on_demand.idle_timeout_secs",
-                  "seconds",
-                )}
-              </>
+            <h3>When a device counts as busy</h3>
+            {number(
+              "upgrade_bytes_per_sec",
+              "Go direct from",
+              "Sent and received together, averaged over 10 seconds.",
+              "direct.on_demand.upgrade_bytes_per_sec",
+              "bytes per second",
             )}
-            {values.direct !== "never" && (
-              <>
-                <h3>Finding direct paths</h3>
-                {row(
-                  "providers",
-                  "Look for addresses with",
-                  "STUN is needed behind most routers.",
-                  "direct.providers",
-                  <div className="boxes">
-                    {PROVIDERS.map(([provider, label]) => (
-                      <label key={provider}>
-                        <input
-                          type="checkbox"
-                          checked={values.providers.includes(provider)}
-                          onChange={(e) =>
-                            set(
-                              "providers",
-                              PROVIDERS.map(([p]) => p).filter((p) =>
-                                p === provider ? e.target.checked : values.providers.includes(p),
-                              ),
-                            )
-                          }
-                        />
-                        {label}
-                      </label>
-                    ))}
-                  </div>,
-                )}
-                {number(
-                  "endpoint_interval_secs",
-                  "Look again every",
-                  "Only while a busy device is still on the relay.",
-                  "direct.endpoint_interval_secs",
-                  "seconds",
-                )}
-              </>
+            {number(
+              "idle_bytes_per_sec",
+              "Quiet below",
+              "In between the two it stays on its current path.",
+              "direct.on_demand.idle_bytes_per_sec",
+              "bytes per second",
+            )}
+            {number(
+              "idle_timeout_secs",
+              "Back to the relay after being quiet for",
+              "",
+              "direct.on_demand.idle_timeout_secs",
+              "seconds",
+            )}
+            <h3>Finding direct paths</h3>
+            {row(
+              "providers",
+              "Look for addresses with",
+              "STUN is needed behind most routers.",
+              "direct.providers",
+              <div className="boxes">
+                {PROVIDERS.map(([provider, label]) => (
+                  <label key={provider}>
+                    <input
+                      type="checkbox"
+                      checked={values.providers.includes(provider)}
+                      onChange={(e) =>
+                        set(
+                          "providers",
+                          PROVIDERS.map(([p]) => p).filter((p) =>
+                            p === provider ? e.target.checked : values.providers.includes(p),
+                          ),
+                        )
+                      }
+                    />
+                    {label}
+                  </label>
+                ))}
+              </div>,
+            )}
+            {number(
+              "endpoint_interval_secs",
+              "Look again every",
+              "Only while a busy device is still on the relay.",
+              "direct.endpoint_interval_secs",
+              "seconds",
             )}
             <h3>Keeping connections open</h3>
-            {values.direct !== "never" &&
-              number(
-                "keepalive_direct_secs",
-                "Direct paths",
-                "A dead path is noticed after three times this.",
-                "wireguard.persistent_keepalive.direct",
-                "seconds",
-              )}
+            {number(
+              "keepalive_direct_secs",
+              "Direct paths",
+              "A dead path is noticed after three times this.",
+              "wireguard.persistent_keepalive.direct",
+              "seconds",
+            )}
             {number(
               "keepalive_relayed_secs",
               "Paths through the relay",
-              values.direct === "always"
-                ? "When off, it’s 25 seconds, as direct paths start through the relay."
-                : "Not needed, and it wakes phones.",
+              "Not needed, and it wakes phones. Devices that are always direct have one anyway, to get started.",
               "wireguard.persistent_keepalive.proxying",
               "seconds",
               true,

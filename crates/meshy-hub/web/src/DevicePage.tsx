@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { type Data, memberPath, message, request } from "./api";
 import { Dot } from "./App";
+import { DirectPaths } from "./DirectPaths";
 import { SettingsForm } from "./SettingsForm";
 import { date, seen } from "./text";
 import { DeviceTraffic } from "./Traffic";
@@ -110,6 +111,7 @@ export function DevicePage({ member, data, tab, refresh }: Props) {
         <DeviceTraffic data={data} member={member} />
       ) : (
         <>
+          <DirectPaths member={member} data={data} refresh={refresh} />
           <SettingsForm
             all={data.settings}
             member={member}

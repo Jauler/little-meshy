@@ -124,6 +124,12 @@ adds it up by the hour (`store/traffic.rs`), and the web page shows it.
   `Settings::id`, and what went wrong. Reports aren't saved, devices repeat them.
 - **libtelio only takes features when it starts**, so changed ones need a new tunnel. The
   page says so before saving.
+- **When two devices use a direct path is set per pair**, not per device: `store/pairs.rs`. There
+  is one row for both, so the two ends can't disagree, and none for pairs that go direct when
+  busy, like all others by default. It arrives with the network and needs no new tunnel
+  ([battery.md](battery.md#always-or-never-for-single-pairs)).
+- `Settings::id` includes the choices for a device's pairs, so the page knows when they arrived.
+  A device from before 2026-12-30 ignores them but still reports the id, so the page says "In use".
 - `extra` is merged over the rest without checking it, for features we have no setting for.
 
 ## The web page

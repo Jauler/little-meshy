@@ -10,15 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-pub enum Direct {
-    /// While there is traffic. Otherwise peers rest on the relay.
-    Busy,
-    Always,
-    Never,
-}
+use crate::config::{Direct, MeshPeer};
 
 /// Where libtelio looks for addresses at which others can reach this device
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,7 +27,6 @@ pub enum Provider {
 #[serde(default)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Settings {
-    pub direct: Direct,
     /// How often the relay may wake the device
     pub relay_wake_minutes: u32,
     /// How often the device asks the hub for changes
@@ -48,7 +39,7 @@ pub struct Settings {
     pub idle_bytes_per_sec: u32,
     pub idle_timeout_secs: u32,
     pub keepalive_direct_secs: u32,
-    /// 0 turns it off, unless direct paths are always wanted
+    /// 0 turns it off, except for peers with [`Direct::Always`]
     pub keepalive_relayed_secs: u32,
     /// 0 turns it off
     pub keepalive_stun_secs: u32,
@@ -59,10 +50,6 @@ pub struct Settings {
     #[cfg_attr(feature = "ts", ts(type = "Record<string, unknown>"))]
     pub extra: Map<String, Value>,
 }
-
-/// libtelio looks for a direct path only once it has a connection through the relay, and
-/// without traffic it takes a keepalive to make one.
-const FIRST_CONTACT_SECS: u32 = 25;
 
 /// What a direct path carries per keepalive interval without any use: libtelio pings from
 /// both ends, 4 packets of 128 bytes, and WireGuard adds keepalives.
@@ -80,7 +67,6 @@ pub type Overrides = Map<String, Value>;
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            direct: Direct::Busy,
             relay_wake_minutes: 10,
             poll_minutes: 5,
             providers: vec![Provider::Local, Provider::Stun, Provider::Upnp],
@@ -115,9 +101,12 @@ impl Settings {
     }
 
     /// Tells versions of the settings apart, so that a device can say which ones it uses.
+    /// What is set for its pairs counts too, but not who else is in the network.
     /// Only for the hub, see [`Current::settings_id`](crate::hub::Current)
-    pub fn id(&self) -> String {
-        let digest = Sha256::digest(json!(self).to_string());
+    pub fn id(&self, peers: &[MeshPeer]) -> String {
+        let special = peers.iter().filter(|p| p.direct != Direct::default());
+        let special: Vec<_> = special.map(|p| (p.node.key, p.direct)).collect();
+        let digest = Sha256::digest(json!([self, special]).to_string());
         digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
     }
 
@@ -163,7 +152,7 @@ impl Settings {
         // Otherwise a direct path keeps itself busy
         let checks = SPEED_WINDOW_SECS.div_ceil(direct.max(1));
         let least = (checks * DIRECT_CHECK_BYTES + HANDSHAKE_BYTES).div_ceil(SPEED_WINDOW_SECS);
-        if self.direct == Direct::Busy && self.idle_bytes_per_sec < least {
+        if self.idle_bytes_per_sec < least {
             let text = "the checks of a direct path alone are more than that. Use at least";
             let or = match checks {
                 1 => "",
@@ -171,7 +160,7 @@ impl Settings {
             };
             problems.insert("idle_bytes_per_sec", format!("{text} {least}{or}"));
         }
-        if self.providers.is_empty() && self.direct != Direct::Never {
+        if self.providers.is_empty() {
             let text = "without any of these, no direct path can be found";
             problems.insert("providers", text.into());
         }
@@ -179,36 +168,28 @@ impl Settings {
     }
 
     /// The features for libtelio, as the JSON it reads. It only takes them when it starts,
-    /// so a device needs a new tunnel when they change.
+    /// so a device needs a new tunnel when they change. When a peer is connected directly
+    /// isn't in here, as that comes with the [mesh](MeshPeer).
     pub fn features(&self) -> Value {
         let or_off = |seconds: u32| (seconds > 0).then_some(seconds);
-        let relayed = match (self.direct, self.keepalive_relayed_secs) {
-            (Direct::Always, 0) => FIRST_CONTACT_SECS,
-            (_, seconds) => seconds,
-        };
-        let direct = (self.direct != Direct::Never).then(|| {
-            let on_demand = (self.direct == Direct::Busy).then(|| {
-                json!({
-                    "upgrade_bytes_per_sec": self.upgrade_bytes_per_sec,
-                    "idle_bytes_per_sec": self.idle_bytes_per_sec,
-                    "idle_timeout_secs": self.idle_timeout_secs,
-                })
-            });
-            json!({
-                "providers": self.providers,
-                "endpoint_interval_secs": self.endpoint_interval_secs,
-                "on_demand": on_demand,
-            })
-        });
         let mut features = json!({
             // Its measurements ping peers. Has to be turned off explicitly.
             "nurse": null,
-            "direct": direct,
+            "direct": {
+                "providers": self.providers,
+                "endpoint_interval_secs": self.endpoint_interval_secs,
+                // Without it, libtelio ignores what is set for each peer
+                "on_demand": {
+                    "upgrade_bytes_per_sec": self.upgrade_bytes_per_sec,
+                    "idle_bytes_per_sec": self.idle_bytes_per_sec,
+                    "idle_timeout_secs": self.idle_timeout_secs,
+                },
+            },
             "wireguard": {
                 "persistent_keepalive": {
                     "vpn": null,
                     "direct": self.keepalive_direct_secs,
-                    "proxying": or_off(relayed),
+                    "proxying": or_off(self.keepalive_relayed_secs),
                     "stun": or_off(self.keepalive_stun_secs),
                 },
                 "polling": { "wireguard_polling_period": self.wireguard_poll_ms },
@@ -242,6 +223,7 @@ fn merge(into: &mut Value, from: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::tests::{network, secret};
 
     fn overrides(value: Value) -> Overrides {
         serde_json::from_value(value).unwrap()
@@ -280,23 +262,6 @@ mod tests {
     }
 
     #[test]
-    fn direct_paths_can_be_permanent_or_off() {
-        let of = |direct| {
-            let settings = Settings {
-                direct,
-                ..Default::default()
-            };
-            let features = settings.features();
-            let relayed = &features["wireguard"]["persistent_keepalive"]["proxying"];
-            assert_eq!(relayed.is_null(), direct != Direct::Always);
-            features["direct"].clone()
-        };
-        assert_eq!(of(Direct::Always)["on_demand"], Value::Null);
-        assert_eq!(of(Direct::Always)["endpoint_interval_secs"], 120);
-        assert_eq!(of(Direct::Never), Value::Null);
-    }
-
-    #[test]
     fn a_device_differs_in_single_values() {
         let all = Settings {
             poll_minutes: 15,
@@ -304,17 +269,18 @@ mod tests {
         };
         assert_eq!(all.with(&Overrides::new()).unwrap(), all);
         let one = all.with(&overrides(
-            json!({"direct": "never", "keepalive_stun_secs": 25}),
+            json!({"multicast": true, "keepalive_stun_secs": 25}),
         ));
         let one = one.unwrap();
-        assert_eq!((one.direct, one.poll_minutes), (Direct::Never, 15));
+        assert_eq!((one.multicast, one.poll_minutes), (true, 15));
         let keepalives = &one.features()["wireguard"]["persistent_keepalive"];
         assert_eq!(keepalives["stun"], 25);
         for bad in [json!({"colour": 1}), json!({"poll_minutes": "often"})] {
             assert!(all.with(&overrides(bad)).is_err());
         }
-        // From a newer hub
-        let newer: Settings = serde_json::from_str(r#"{"colour": 1}"#).unwrap();
+        // From a newer hub, or an older one which had more settings
+        let newer = r#"{"colour": 1, "direct": "always"}"#;
+        let newer: Settings = serde_json::from_str(newer).unwrap();
         assert_eq!(newer, Settings::default());
     }
 
@@ -372,17 +338,27 @@ mod tests {
         settings.idle_bytes_per_sec = 60;
         let problem = &settings.problems()["idle_bytes_per_sec"];
         assert!(problem.ends_with("at least 88"), "{problem}");
-        settings.idle_bytes_per_sec = 0;
-        settings.direct = Direct::Always;
-        assert!(settings.problems().is_empty(), "not needed then");
     }
 
     #[test]
     fn versions_can_be_told_apart() {
         let settings = Settings::default();
-        assert_eq!(settings.id(), Settings::default().id());
-        assert_eq!(settings.id().len(), 16);
+        assert_eq!(settings.id(&[]), Settings::default().id(&[]));
+        assert_eq!(settings.id(&[]).len(), 16);
         let other = settings.with(&overrides(json!({"multicast": true})));
-        assert_ne!(other.unwrap().id(), settings.id());
+        assert_ne!(other.unwrap().id(&[]), settings.id(&[]));
+    }
+
+    #[test]
+    fn versions_depend_on_what_is_set_for_pairs() {
+        let settings = Settings::default();
+        let with = |direct| {
+            let mut mesh = network(&[1, 2, 3]).mesh_for(&secret(1).public()).unwrap();
+            mesh.peers[1].direct = direct;
+            settings.id(&mesh.peers)
+        };
+        assert_eq!(with(Direct::Busy), settings.id(&[]), "others may join");
+        assert_ne!(with(Direct::Always), settings.id(&[]));
+        assert_ne!(with(Direct::Always), with(Direct::Never));
     }
 }

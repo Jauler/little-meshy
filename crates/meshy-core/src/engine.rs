@@ -13,7 +13,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::{interval_at, Instant, MissedTickBehavior};
 use tracing::{debug, debug_span, info, trace, warn, Instrument};
 
-use crate::config::Mesh;
+use crate::config::{Direct, Mesh};
 use crate::keys::SecretKey;
 use crate::os::{Applied, Os, OsState};
 use crate::settings::Settings;
@@ -460,11 +460,11 @@ where
         let mesh = &wanted.mesh;
         let links = self.running.as_ref().map(|r| &r.links);
         let peers = mesh.peers.iter().map(|peer| {
-            let seen = links.and_then(|l| l.peers.iter().find(|p| p.key == peer.key));
+            let seen = links.and_then(|l| l.peers.iter().find(|p| p.key == peer.node.key));
             PeerStatus {
-                name: peer.name.clone(),
-                ip: peer.ip,
-                key: peer.key,
+                name: peer.node.name.clone(),
+                ip: peer.node.ip,
+                key: peer.node.key,
                 link: seen.map(|p| p.link).unwrap_or_default(),
                 endpoint: seen.and_then(|p| p.endpoint),
             }
@@ -489,7 +489,12 @@ where
         self.meter
             .count(&counters, &links.peers, window, Instant::now());
         if links.relay_connected && !keeps_relayed_alive(&running.features) {
+            // Those with a permanent path have keepalives nevertheless
+            let peers = running.applied.iter().flat_map(|mesh| &mesh.peers);
+            let always = peers.filter(|p| p.direct == Direct::Always);
+            let always: Vec<_> = always.map(|p| p.node.key).collect();
             let quiet = links.peers.iter_mut().filter(|p| p.link == Link::Offline);
+            let quiet = quiet.filter(|p| !always.contains(&p.key));
             quiet.for_each(|p| p.link = Link::Idle);
         }
         if links == running.links {
@@ -504,6 +509,7 @@ where
         }
         let peers = running.applied.iter().flat_map(|mesh| &mesh.peers);
         for peer in peers {
+            let peer = &peer.node;
             let of = |links: &Links| links.peers.iter().find(|p| p.key == peer.key).cloned();
             let (before, now) = (of(&running.links), of(&links));
             if before != now {

@@ -110,9 +110,10 @@ fn current(nodes: &[u8], extra: serde_json::Value) -> Current {
         extra: serde_json::from_value(extra).unwrap(),
         ..Default::default()
     };
+    let mesh = network(nodes).mesh_for(&secret(nodes[0]).public()).unwrap();
     Current {
-        mesh: network(nodes).mesh_for(&secret(nodes[0]).public()).unwrap(),
-        settings_id: settings.id(),
+        settings_id: settings.id(&mesh.peers),
+        mesh,
         settings,
     }
 }

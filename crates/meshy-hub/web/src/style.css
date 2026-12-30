@@ -245,6 +245,8 @@ main > .remove { padding: 16px 20px; flex-direction: row; flex-wrap: wrap; align
 form:not(.invite) { display: flex; flex-direction: column; gap: 24px; }
 .panel.group { padding: 16px 20px 4px; }
 .group h2 { margin-bottom: 12px; }
+main > .group { gap: 0; }
+.group > p { margin-bottom: 14px; }
 .group h3 { margin: 22px 0 10px; }
 .setting { display: flex; flex-wrap: wrap; gap: 10px 32px; padding: 16px 0; border-top: 1px solid var(--faint); }
 .setting > div { flex: 1 1 280px; }

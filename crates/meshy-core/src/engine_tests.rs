@@ -6,7 +6,6 @@ use tokio::time::sleep;
 
 use super::*;
 use crate::config::tests::{network, secret};
-use crate::settings::Direct;
 use crate::traffic::Bytes;
 use crate::transport::Peer;
 
@@ -88,7 +87,7 @@ impl Transport for Fake {
         self.call("replace", format!(" {tunnel}"))
     }
     async fn apply(&mut self, mesh: &Mesh) -> Result<(), Cause> {
-        let peers: Vec<_> = mesh.peers.iter().map(|p| p.name.as_str()).collect();
+        let peers: Vec<_> = mesh.peers.iter().map(|p| p.node.name.as_str()).collect();
         self.call("mesh", format!(" {}", peers.join(",")))
     }
     async fn links(&mut self) -> Result<Links, Cause> {
@@ -557,13 +556,34 @@ async fn quiet_peers_are_not_called_offline() {
 
     // With keepalives through the relay, one that is on would be connected
     let settings = Settings {
-        direct: Direct::Always,
+        keepalive_relayed_secs: 25,
         ..Default::default()
     };
     request_with(&handle, 1, &[1, 2, 3], settings.features())
         .await
         .unwrap();
     assert_eq!(links().await, [Link::Offline, Link::Direct]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_permanent_path_to_one_peer_needs_no_new_tunnel() {
+    let (handle, fake, _task) = started(&[1, 2, 3]).await;
+    fake.link(2, Link::Offline);
+    fake.link(3, Link::Offline);
+    fake.with(|w| w.links.relay_connected = true);
+    fake.log();
+
+    let mut mesh = network(&[1, 2, 3]).mesh_for(&secret(1).public()).unwrap();
+    mesh.peers[0].direct = Direct::Always;
+    let features = Settings::default().features();
+    let problems = handle.request(secret(1), mesh, features).await.unwrap();
+    assert!(problems.is_empty());
+    assert_eq!(fake.log(), ["mesh n2,n3"]);
+
+    // It has keepalives, so if it was on, it would be connected
+    let status = handle.status().await.unwrap().unwrap();
+    let links = [status.peers[0].link, status.peers[1].link];
+    assert_eq!(links, [Link::Offline, Link::Idle]);
 }
 
 #[tokio::test(start_paused = true)]

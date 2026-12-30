@@ -64,7 +64,8 @@ def test_only_a_busy_pair_goes_direct(nat):
     """With the settings that phones need, see doc/battery.md"""
     hub, nodes = nat
     kernel, neptun1, neptun2 = nodes
-    hub.set(direct="busy", idle_timeout_secs=15, keepalive_direct_secs=25, keepalive_relayed_secs=0)
+    hub.direct("busy", *nodes)
+    hub.set(**hub.BATTERY)
     for node in one_by_one(nodes):
         node.refresh()
     wait_until(lambda: kernel.link(neptun1) == "idle", 30, "nobody talks")
@@ -74,3 +75,15 @@ def test_only_a_busy_pair_goes_direct(nat):
     wait_until(both, 60, "the busy pair goes direct")
     assert kernel.link(neptun2) == "idle"
     kernel.run("pkill ping")
+
+
+def test_a_chosen_pair_is_direct_without_traffic(nat):
+    """After the test above, so with the same settings"""
+    hub, nodes = nat
+    kernel, neptun1, neptun2 = nodes
+    hub.direct("always", kernel, neptun2)
+    for node in one_by_one((kernel, neptun2)):
+        node.refresh()
+    both = lambda: kernel.link(neptun2) == "direct" == neptun2.link(kernel)
+    wait_until(both, 60, "the chosen pair goes direct")
+    assert neptun1.link(neptun2) == "idle"

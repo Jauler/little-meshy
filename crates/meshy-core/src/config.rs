@@ -21,6 +21,36 @@ pub struct Node {
     pub key: PublicKey,
 }
 
+/// When a pair of devices uses a direct path
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub enum Direct {
+    /// While there is traffic. Otherwise it rests on the relay.
+    #[default]
+    Busy,
+    Always,
+    Never,
+}
+
+/// Two devices that don't use direct paths like all others. It's one entry for both, so they
+/// can't disagree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pair {
+    pub devices: [PublicKey; 2],
+    pub direct: Direct,
+}
+
+/// Another node, as one node sees it
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeshPeer {
+    #[serde(flatten)]
+    pub node: Node,
+    /// Older hubs don't send it
+    #[serde(default)]
+    pub direct: Direct,
+}
+
 /// The relay's public key isn't in here, because libtelio accepts any. Relays can't read
 /// mesh traffic, and with TLS the certificate proves who they are.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +78,7 @@ pub struct Stun {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Network {
     pub nodes: Vec<Node>,
+    pub pairs: Vec<Pair>,
     pub relays: Vec<Relay>,
 }
 
@@ -55,7 +86,7 @@ pub struct Network {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mesh {
     pub node: Node,
-    pub peers: Vec<Node>,
+    pub peers: Vec<MeshPeer>,
     pub relays: Vec<Relay>,
 }
 
@@ -74,14 +105,24 @@ pub fn is_name(name: &str) -> bool {
 impl Network {
     /// The network as the node with this key sees it
     pub fn mesh_for(&self, key: &PublicKey) -> Result<Mesh, NotListed> {
-        let (own, peers): (Vec<_>, Vec<_>) =
+        let (own, others): (Vec<_>, Vec<_>) =
             self.nodes.iter().cloned().partition(|n| n.key == *key);
         let node = own.into_iter().next().ok_or(NotListed(*key))?;
+        let peers = others.into_iter().map(|node| MeshPeer {
+            direct: self.direct(key, &node.key),
+            node,
+        });
         Ok(Mesh {
             node,
-            peers,
+            peers: peers.collect(),
             relays: self.relays.clone(),
         })
+    }
+
+    fn direct(&self, one: &PublicKey, other: &PublicKey) -> Direct {
+        let mut pairs = self.pairs.iter();
+        let pair = pairs.find(|p| p.devices == [*one, *other] || p.devices == [*other, *one]);
+        pair.map(|p| p.direct).unwrap_or_default()
     }
 }
 
@@ -112,6 +153,7 @@ pub(crate) mod tests {
         };
         Network {
             nodes: nodes.iter().map(node).collect(),
+            pairs: vec![],
             relays: vec![relay],
         }
     }
@@ -130,9 +172,39 @@ pub(crate) mod tests {
     fn a_node_finds_itself_by_its_key() {
         let mesh = network(&[1, 2, 3]).mesh_for(&secret(2).public()).unwrap();
         assert_eq!(mesh.node.name, "n2");
-        let peers: Vec<_> = mesh.peers.iter().map(|p| p.name.as_str()).collect();
+        let peers: Vec<_> = mesh.peers.iter().map(|p| p.node.name.as_str()).collect();
         assert_eq!(peers, ["n1", "n3"]);
         assert_eq!(mesh.relays.len(), 1);
+    }
+
+    #[test]
+    fn both_ends_of_a_pair_get_the_same() {
+        let mut network = network(&[1, 2, 3]);
+        network.pairs = vec![Pair {
+            devices: [secret(3).public(), secret(1).public()],
+            direct: Direct::Always,
+        }];
+        let of = |n| {
+            let mesh = network.mesh_for(&secret(n).public()).unwrap();
+            mesh.peers.iter().map(|p| p.direct).collect::<Vec<_>>()
+        };
+        assert_eq!(of(1), [Direct::Busy, Direct::Always]);
+        assert_eq!(of(2), [Direct::Busy, Direct::Busy]);
+        assert_eq!(of(3), [Direct::Always, Direct::Busy]);
+    }
+
+    #[test]
+    fn older_and_newer_versions_understand_each_other() {
+        let mesh = network(&[1, 2]).mesh_for(&secret(1).public()).unwrap();
+        // What older ones send and expect
+        let node = &mesh.peers[0].node;
+        let old = serde_json::to_string(node).unwrap();
+        assert_eq!(
+            serde_json::from_str::<MeshPeer>(&old).unwrap(),
+            mesh.peers[0]
+        );
+        let new = serde_json::to_string(&mesh.peers[0]).unwrap();
+        assert_eq!(serde_json::from_str::<Node>(&new).unwrap(), *node);
     }
 
     #[test]

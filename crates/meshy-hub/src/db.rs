@@ -66,6 +66,21 @@ const SCHEMA: &[&str] = &[
         PRIMARY KEY (member, peer)
     ) STRICT, WITHOUT ROWID;
 ",
+    "
+    -- When two members use a direct path, for those who differ from all others. `a` is
+    -- the lower one, so that there is only one row for both.
+    CREATE TABLE pairs (
+        a INTEGER NOT NULL REFERENCES members (id) ON DELETE CASCADE,
+        b INTEGER NOT NULL REFERENCES members (id) ON DELETE CASCADE,
+        direct TEXT NOT NULL,
+        PRIMARY KEY (a, b),
+        CHECK (a < b)
+    ) STRICT, WITHOUT ROWID;
+
+    -- It replaces a setting of devices, which would be refused as unknown now
+    UPDATE hub SET settings = json_remove(settings, '$.direct');
+    UPDATE members SET overrides = json_remove(overrides, '$.direct');
+",
 ];
 
 /// Creates the database if there is none, and brings an older one up to date
@@ -176,6 +191,24 @@ mod tests {
         assert_eq!((count(&db, "a"), count(&db, "b")), (1, 1));
         db.execute("DELETE FROM a", []).unwrap();
         assert_eq!(count(&db, "b"), 0);
+    }
+
+    #[test]
+    fn the_setting_that_pairs_replaced_is_removed() {
+        let mut db = Connection::open_in_memory().unwrap();
+        prepare(&mut db, &SCHEMA[..2]).unwrap();
+        db.execute_batch(
+            r#"UPDATE hub SET settings = '{"direct":"always","poll_minutes":7}';
+            INSERT INTO members VALUES (1, 'a', '1', 'k1', 0, '{"direct":"never"}'),
+                (2, 'b', '2', 'k2', 0, '{"multicast":true}');"#,
+        )
+        .unwrap();
+        prepare(&mut db, SCHEMA).unwrap();
+        let text = |query| db.query_row(query, [], |row| row.get::<_, String>(0));
+        let all = text("SELECT settings FROM hub").unwrap();
+        assert_eq!(all, r#"{"poll_minutes":7}"#);
+        let each = "SELECT group_concat(overrides, ' ' ORDER BY id) FROM members";
+        assert_eq!(text(each).unwrap(), r#"{} {"multicast":true}"#);
     }
 
     #[test]
