@@ -232,7 +232,8 @@ mod tests {
     #[tokio::test]
     async fn networks_can_move_to_other_peers() {
         let [us, a, b] = [(); 3].map(|()| SecretKey::generate().unwrap());
-        let mesh = |networks: [&[&str]; 2]| Mesh {
+        // The networks of each peer. With only one entry, the second one is no peer
+        let mesh = |networks: &[&[&str]]| Mesh {
             node: node(1, &us),
             peers: [(2, &a), (3, &b)]
                 .into_iter()
@@ -252,10 +253,19 @@ mod tests {
         let tunnel = Tunnel::Neptun("swap0".into());
         telio.start(&us, &features, tunnel).await.unwrap();
         let (one, two) = ("192.168.50.0/24", "192.168.60.0/24");
-        // Exchanging them fails in every order
-        for networks in [[&[one][..], &[two]], [&[two], &[one]], [&[], &[one, two]]] {
+        let steps: [&[&[&str]]; 5] = [
+            &[&[one, two]],
+            // libtelio adds new peers before it changes others
+            &[&[one], &[two]],
+            // Exchanging them fails in every order
+            &[&[two], &[one]],
+            &[&[], &[one, two]],
+            &[&[one, two]],
+        ];
+        for networks in steps {
             telio.apply(&mesh(networks)).await.unwrap();
-            assert_eq!(telio.links().await.unwrap().peers.len(), 2);
+            let peers = telio.links().await.unwrap().peers;
+            assert_eq!(peers.len(), networks.len());
         }
         telio.stop().await;
     }

@@ -13,9 +13,15 @@ an error inside of a libtelio task ends the task. So its WireGuard is gone for g
 later call fails with `ExecError`. It's the same code for the kernel's WireGuard, so it isn't
 only about phones.
 
+The order isn't always random: it removes peers first, then adds new ones, then changes the rest.
+So this also happens every time a new peer gets a network that another one gives up, and never
+when the old gateway is removed. Networks that only overlap are no problem. The check is
+libtelio's own, WireGuard would just move the network.
+
 **Proven:** by the log of the phone, and by `networks_can_move_to_other_peers` in `meshy-telio`,
-where two gateways exchange their networks. That fails in every order, and did so without the
-fix.
+where a new gateway gets a network of the first one, and then both exchange their networks. Each
+of these fails every time without the fix. Tried 12 times each without it: a new peer 12 failures,
+an exchange 12, a move between two peers that stay 6, removing the old gateway none.
 
 **Fix:** `Worker::apply` in `meshy-telio` compares with what libtelio's peers have. If a network
 is still at another peer, it first applies the mesh without that network, then all of it.
