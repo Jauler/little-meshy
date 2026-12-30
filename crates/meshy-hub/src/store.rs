@@ -1,6 +1,7 @@
 //! Members, invites and settings, kept in the [database](crate::db).
 
 mod pairs;
+mod services;
 mod traffic;
 
 use std::collections::HashMap;
@@ -13,6 +14,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use meshy_core::config::{is_name, Network, Node, Relay, MESH_NET, NAME_RULE};
 use meshy_core::hub::InviteSecret;
 use meshy_core::keys::PublicKey;
+use meshy_core::services::ServiceType;
 use meshy_core::settings::{Overrides, Settings};
 use rusqlite::types::Type;
 use rusqlite::{named_params, params, Connection, OptionalExtension, Row, TransactionBehavior};
@@ -23,6 +25,7 @@ use tracing::debug;
 use crate::db;
 use crate::files::FileError;
 
+pub use services::Entry;
 #[cfg(test)]
 pub use traffic::{DeviceTraffic, Paths};
 pub use traffic::{History, PairTraffic, KEEP_HOURS};
@@ -77,6 +80,10 @@ pub enum Refused {
     BadSettings(String),
     #[error("a pair is two different devices")]
     SameDevice,
+    #[error("this service can't work like that: {0}")]
+    BadService(String),
+    #[error("this device doesn't offer {0}")]
+    NotOffered(ServiceType),
     #[error("nobody transfers that much")]
     BadTraffic,
     #[error("the database doesn't work: {0}")]

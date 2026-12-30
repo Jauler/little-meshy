@@ -11,6 +11,7 @@ pub mod hub;
 pub mod keys;
 pub mod member;
 pub mod os;
+pub mod services;
 pub mod settings;
 pub mod status;
 pub mod traffic;

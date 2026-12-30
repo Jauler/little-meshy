@@ -30,11 +30,19 @@ export type Link = "offline" | "idle" | "relay" | "direct";
 
 export type Bytes = { sent: number, received: number, };
 
+export type ServiceType = "logs";
+
+export type ServiceInfo = { type: ServiceType, 
+/**
+ * Choosing another device moves it there
+ */
+single: boolean, };
+
 export type HubInfo = { version: string, url: string, 
 /**
  * Times are only compared with this one, so that other clocks may be wrong
  */
-now: number, started_at: number, };
+now: number, started_at: number, services: Array<ServiceInfo>, };
 
 export type SettingsUse = { "state": "unknown" } | { "state": "waiting" } | { "state": "applied" } | { "state": "refused", problem: string, };
 
@@ -53,6 +61,52 @@ export type Links = { reported_at: number,
  * Over how many seconds speeds were measured. `None` if they aren't known yet.
  */
 measured_secs: number | null, peers: Array<PeerLink>, };
+
+export type Choice = { value: string, label: string, };
+
+export type Kind = { "kind": "number", min: number, max: number, unit: string, default: number, } | { "kind": "switch", default: boolean, } | { "kind": "choice", choices: Array<Choice>, default: string, } | { "kind": "text", 
+/**
+ * In characters
+ */
+max_length: number, default: string, };
+
+export type ServiceOption = { name: string, label: string, help: string, } & ({ "kind": "number", min: number, max: number, unit: string, default: number, } | { "kind": "switch", default: boolean, } | { "kind": "choice", choices: Array<Choice>, default: string, } | { "kind": "text", 
+/**
+ * In characters
+ */
+max_length: number, default: string, });
+
+export type Offer = { type: ServiceType, 
+/**
+ * Where it can be reached at the device's mesh address, over TCP
+ */
+port: number, options: Array<ServiceOption>, };
+
+export type ServiceUse = { "state": "off" } | { "state": "unknown" } | { "state": "waiting" } | { "state": "running" } | { "state": "stopping" } | { "state": "failed", problem: string, } | { "state": "gone" };
+
+export type MemberService = { type: ServiceType, 
+/**
+ * `None` if the device doesn't offer it any more
+ */
+offer: Offer | null, enabled: boolean, 
+/**
+ * Where it differs from the defaults
+ */
+config: Record<string, unknown>, 
+/**
+ * Names of values that don't fit any more, so the defaults are used
+ */
+unusable: Array<string>, usage: ServiceUse, 
+/**
+ * What the device says about it, may be empty
+ */
+summary: string, };
+
+export type ServiceChoice = { enabled: boolean, 
+/**
+ * Options that are missing get their default
+ */
+config: Record<string, unknown>, };
 
 export type MemberInfo = { name: string, ip: string, key: string, joined_at: number, 
 /**
@@ -79,7 +133,7 @@ applied: SettingsUse,
 /**
  * `None` if it hasn't said since the hub started
  */
-links: Links | null, };
+links: Links | null, services: Array<MemberService>, };
 
 export type Paths = { direct: Bytes, relayed: Bytes, };
 

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { type Data, memberPath, message, request } from "./api";
 import { Dot } from "./App";
 import { DirectPaths } from "./DirectPaths";
+import { DeviceServices } from "./Services";
 import { SettingsForm } from "./SettingsForm";
 import { date, seen } from "./text";
 import { DeviceTraffic } from "./Traffic";
@@ -10,7 +11,7 @@ import type { MemberInfo } from "./types";
 type Props = {
   member: MemberInfo;
   data: Data;
-  tab: "monitoring" | "settings";
+  tab: "monitoring" | "services" | "settings";
   refresh: () => Promise<void>;
 };
 
@@ -93,6 +94,9 @@ export function DevicePage({ member, data, tab, refresh }: Props) {
         <a href={at} aria-current={current(tab === "monitoring")}>
           Monitoring
         </a>
+        <a href={`${at}/services`} aria-current={current(tab === "services")}>
+          Services
+        </a>
         <a href={`${at}/settings`} aria-current={current(tab === "settings")}>
           Settings
         </a>
@@ -111,9 +115,9 @@ export function DevicePage({ member, data, tab, refresh }: Props) {
             : "It gets them when it comes back online."}
         </div>
       )}
-      {tab === "monitoring" ? (
-        <DeviceTraffic data={data} member={member} />
-      ) : (
+      {tab === "monitoring" && <DeviceTraffic data={data} member={member} />}
+      {tab === "services" && <DeviceServices data={data} member={member} refresh={refresh} />}
+      {tab === "settings" && (
         <>
           <DirectPaths member={member} data={data} refresh={refresh} />
           <SettingsForm

@@ -360,6 +360,7 @@ mod tests {
             direct: Default::default(),
             applied: api::SettingsUse::Unknown,
             links: None,
+            services: vec![],
         };
         let invite = OpenInvite {
             id: "x".into(),

@@ -1,5 +1,6 @@
 import type { Data } from "./api";
 import { Network } from "./Network";
+import { SERVICES, usageText } from "./Services";
 import { seen, settingsState } from "./text";
 import { NetworkTraffic } from "./Traffic";
 import type { MemberInfo } from "./types";
@@ -18,12 +19,20 @@ function notes({ hub, members }: Data): Note[] {
           text: `New settings are waiting for ${m.name}.`,
           to: `${page(m)}/settings`,
         }));
+  const services = members.flatMap((m) =>
+    m.services.flatMap((s) => {
+      const [bad, text] = usageText(m, s);
+      const title = SERVICES[s.type].title;
+      return bad ? [{ text: `${title} on ${m.name}: ${text}.`, to: "#/services" }] : [];
+    }),
+  );
   return [
     ...offline.map((m) => ({ text: `${m.name} is offline, ${seen(m, hub.now)}.`, to: page(m) })),
     ...refused.map((m) => ({
       text: `${m.name} couldn’t use its new settings.`,
       to: `${page(m)}/settings`,
     })),
+    ...services,
     ...waitingNotes,
   ];
 }

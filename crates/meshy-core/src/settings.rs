@@ -64,6 +64,12 @@ const SPEED_WINDOW_SECS: u32 = 10;
 /// Values in which a device differs, by the names in [`Settings`]
 pub type Overrides = Map<String, Value>;
 
+/// Different for different content
+pub(crate) fn short_id(content: &impl Serialize) -> String {
+    let digest = Sha256::digest(json!(content).to_string());
+    digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -106,8 +112,7 @@ impl Settings {
     pub fn id(&self, peers: &[MeshPeer]) -> String {
         let special = peers.iter().filter(|p| p.direct != Direct::default());
         let special: Vec<_> = special.map(|p| (p.node.key, p.direct)).collect();
-        let digest = Sha256::digest(json!([self, special]).to_string());
-        digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
+        short_id(&json!([self, special]))
     }
 
     /// What has to be corrected, by the name of the value. libtelio wouldn't start with

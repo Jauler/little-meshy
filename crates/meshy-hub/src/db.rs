@@ -81,6 +81,21 @@ const SCHEMA: &[&str] = &[
     UPDATE hub SET settings = json_remove(settings, '$.direct');
     UPDATE members SET overrides = json_remove(overrides, '$.direct');
 ",
+    "
+    -- What members offer, and what the admin chose. An offer is NULL when the member doesn't
+    -- make it any more, so that the choice is still there when it comes back.
+    CREATE TABLE services (
+        member INTEGER NOT NULL REFERENCES members (id) ON DELETE CASCADE,
+        type TEXT NOT NULL,
+        offer TEXT,
+        enabled INTEGER NOT NULL,
+        config TEXT NOT NULL,
+        PRIMARY KEY (member, type)
+    ) STRICT, WITHOUT ROWID;
+
+    -- To notice that a member offers something else now
+    ALTER TABLE members ADD COLUMN offers_id TEXT;
+",
 ];
 
 /// Creates the database if there is none, and brings an older one up to date

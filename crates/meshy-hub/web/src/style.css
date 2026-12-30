@@ -212,7 +212,7 @@ summary { width: fit-content; min-height: 32px; font-size: 13.5px; cursor: point
 .invite > div { display: flex; flex-direction: column; gap: 6px; }
 .invite .name { flex: 1 1 240px; max-width: 360px; }
 .invite label, .setting label { font-weight: 500; }
-input:not([type]), select, textarea { min-height: 44px; padding: 0 12px; border: 1px solid var(--field); border-radius: 8px; background: var(--panel); }
+input:not([type]), input[type="number"], input[type="text"], select, textarea { min-height: 44px; padding: 0 12px; border: 1px solid var(--field); border-radius: 8px; background: var(--panel); }
 .invite input, .invite select, .invite button { min-height: 48px; font-size: 16px; }
 .invite .hint { flex: 1 1 100%; font-size: 14px; color: var(--mute); }
 .invite .hint.wrong { color: var(--bad); }
@@ -240,6 +240,17 @@ main > .created { flex-direction: row; flex-wrap: wrap; gap: 0; border-radius: 1
 main > .remove { padding: 16px 20px; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; }
 .remove > div:first-child { flex: 1 1 260px; }
 .remove .secondary.wrong { font-weight: 500; }
+
+/* Services */
+.services { padding: 0 20px; list-style: none; }
+.services > li { display: flex; flex-direction: column; gap: 12px; padding: 14px 0; border-top: 1px solid var(--faint); }
+.services > li:first-child { border-top: 0; }
+.service { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; }
+.service > div:first-child { flex: 1 1 280px; }
+.service .state { display: block; }
+.service .state.wrong { color: var(--bad); }
+.services .note .actions { margin-top: 12px; }
+.options { padding-bottom: 6px; }
 
 /* Settings */
 form:not(.invite) { display: flex; flex-direction: column; gap: 24px; }
@@ -285,4 +296,9 @@ pre { margin-top: 8px; padding: 14px 16px; border-radius: 8px; background: var(-
   th, td { padding-inline: 12px; }
   .traffic { padding: 14px; }
   .details { border-left: 0; border-top: 1px solid var(--faint); }
+}
+@media (max-width: 480px) {
+  .side { flex-wrap: wrap; }
+  .brand { flex: 1 1 100%; }
+  .side a { padding: 0 8px; }
 }

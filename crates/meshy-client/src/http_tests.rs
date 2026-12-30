@@ -76,6 +76,9 @@ fn current() -> Current {
         },
         settings: Settings::default(),
         settings_id: "s1".into(),
+        services: vec![],
+        run: vec![],
+        offers_id: None,
     }
 }
 
@@ -134,6 +137,7 @@ async fn a_member_asks_reports_and_leaves() {
     let report = Report {
         settings: "s1".into(),
         problem: None,
+        services: vec![],
     };
     hub.report(&report).await.unwrap();
     assert_eq!(hub.network(Some("\"v1\"")).await, Ok(Answer::Unchanged));
@@ -144,7 +148,9 @@ async fn a_member_asks_reports_and_leaves() {
         [
             "GET /v1/network Bearer".to_owned(),
             format!("PUT {own}/traffic Bearer{{\"run\":5,\"peers\":[]}}"),
-            format!("PUT {own}/report Bearer{{\"settings\":\"s1\",\"problem\":null}}"),
+            format!(
+                "PUT {own}/report Bearer{{\"settings\":\"s1\",\"problem\":null,\"services\":[]}}"
+            ),
             "GET /v1/network Bearer \"v1\"".into(),
             format!("DELETE {own} Bearer"),
         ]

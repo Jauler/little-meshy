@@ -257,6 +257,7 @@ impl<H: Hub, S: FnMut(&Current) + Send> Member<H, S> {
         let report = Report {
             settings: current.settings_id.clone(),
             problem: status.settings_problem,
+            services: vec![],
         };
         trace!(?report, "telling the hub");
         Ok(self.hub.report(&report).await?)

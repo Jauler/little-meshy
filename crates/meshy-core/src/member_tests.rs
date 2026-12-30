@@ -115,6 +115,9 @@ fn current(nodes: &[u8], extra: serde_json::Value) -> Current {
         settings_id: settings.id(&mesh.peers),
         mesh,
         settings,
+        services: vec![],
+        run: vec![],
+        offers_id: None,
     }
 }
 
@@ -129,6 +132,7 @@ fn report(current: &Current, problem: Option<&str>) -> Call {
     Call::Report(Report {
         settings: current.settings_id.clone(),
         problem: problem.map(Into::into),
+        services: vec![],
     })
 }
 

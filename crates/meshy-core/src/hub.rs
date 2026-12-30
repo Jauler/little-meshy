@@ -5,6 +5,7 @@
 //! | `POST /v1/members` | [`Join`] | [`Node`], the new member |
 //! | `GET /v1/network` | | [`Current`], as the caller sees it |
 //! | `PUT /v1/members/{key}/report` | [`Report`] | nothing |
+//! | `PUT /v1/members/{key}/services` | [`Offers`](crate::services::Offers) | nothing |
 //! | `PUT /v1/members/{key}/traffic` | [`Traffic`](crate::traffic::Traffic) | nothing |
 //! | `DELETE /v1/members/{key}` | | nothing |
 //!
@@ -24,6 +25,7 @@ use crate::config::Mesh;
 #[cfg(doc)]
 use crate::config::Node;
 use crate::keys::{PublicKey, SecretKey};
+use crate::services::{known, Run, Service, ServiceReport};
 use crate::settings::Settings;
 
 /// Bytes that must not get into logs. They are written as base64 that fits in URLs, and
@@ -257,6 +259,15 @@ pub struct Current {
     /// For the [`Report`]. Not calculated by the device, because an older one ignores
     /// settings it doesn't know yet.
     pub settings_id: String,
+    /// What is available in the network, whether or not it can be reached right now
+    #[serde(default, deserialize_with = "known")]
+    pub services: Vec<Service>,
+    /// What this device should run. Everything else should be off.
+    #[serde(default, deserialize_with = "known")]
+    pub run: Vec<Run>,
+    /// Which offers of this device the hub has. If it's not the current ones, it wants them.
+    #[serde(default)]
+    pub offers_id: Option<String>,
 }
 
 /// What a member is doing
@@ -266,6 +277,9 @@ pub struct Report {
     pub settings: String,
     /// Why it couldn't use them. It keeps running with the ones before.
     pub problem: Option<String>,
+    /// All that it offers
+    #[serde(default, deserialize_with = "known")]
+    pub services: Vec<ServiceReport>,
 }
 
 /// Why a request failed, as described in RFC 9457

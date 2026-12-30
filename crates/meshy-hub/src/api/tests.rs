@@ -109,6 +109,22 @@ impl TestHub {
         send(devices(self.hub.clone()), method, path, headers, None).await
     }
 
+    async fn put(&self, key: &SecretKey, path: &str, body: Value) -> Answer {
+        let auth = authorization(key, &self.hub.key.public()).unwrap();
+        let headers = [("authorization", auth.as_str())];
+        let router = devices(self.hub.clone());
+        send(router, Method::PUT, path, &headers, Some(body)).await
+    }
+
+    async fn current(&self, key: &SecretKey) -> Current {
+        let answer = self.device(Method::GET, "/v1/network", Some(key)).await;
+        answer.json()
+    }
+
+    async fn members(&self) -> Vec<MemberInfo> {
+        self.admin(Method::GET, "/v1/members", None).await.json()
+    }
+
     async fn invite(&self, name: &str) -> Invite {
         let body = Some(json!({ "name": name }));
         let answer = self.admin(Method::POST, "/v1/invites", body).await;
@@ -681,11 +697,143 @@ async fn the_web_page_cannot_be_used_by_other_websites() {
     test.device(Method::GET, "/admin/", None).await.failed(404);
 }
 
+fn offers(id: &str) -> Value {
+    let option = json!({"name": "max_gb", "label": "Storage limit", "kind": "number",
+                        "min": 1, "max": 100, "default": 10});
+    json!({"id": id, "services": [
+        {"type": "logs", "port": 7410, "options": [option]},
+        {"type": "from the future"},
+    ]})
+}
+
+#[tokio::test]
+async fn an_offered_service_runs_when_the_admin_wants_it() {
+    let test = TestHub::new();
+    let (server, phone) = (test.member("server").await, test.member("phone").await);
+    let offer = format!("{}/services", path(&server));
+    let choice = format!("{offer}/logs");
+    assert_eq!(test.put(&server, &offer, offers("v1")).await.status, 204);
+    let current = test.current(&server).await;
+    assert_eq!(current.offers_id.as_deref(), Some("v1"));
+    assert_eq!((current.services, current.run), (vec![], vec![]));
+    assert_eq!(test.members().await[1].services, []);
+
+    let on = json!({"enabled": true, "config": {"max_gb": 50}});
+    let answer = test.admin(Method::PUT, &choice, Some(on)).await;
+    assert_eq!(answer.status, 204);
+    let expected = [Service {
+        service: ServiceType::Logs,
+        member: server.public(),
+        port: 7410,
+    }];
+    let own = test.current(&server).await;
+    assert_eq!(own.services, expected);
+    assert_eq!(json!(own.run[0].config), json!({"max_gb": 50}));
+    let other = test.current(&phone).await;
+    assert_eq!(other.services, expected);
+    assert_eq!(other.run, [], "nobody else has to know the values");
+
+    let off = json!({"enabled": false, "config": {}});
+    test.admin(Method::PUT, &choice, Some(off)).await;
+    let own = test.current(&server).await;
+    assert_eq!((own.services, own.run), (vec![], vec![]));
+}
+
+#[tokio::test]
+async fn the_admin_sees_how_a_service_is_doing() {
+    let test = TestHub::new();
+    let server = test.member("server").await;
+    let offer = format!("{}/services", path(&server));
+    let choice = format!("{offer}/logs");
+    test.put(&server, &offer, offers("v1")).await;
+    let usage = || async {
+        let service = test.members().await.remove(0).services.remove(0);
+        (service.usage, service.summary)
+    };
+    let choose = |enabled: bool| {
+        let body = json!({"enabled": enabled, "config": {}});
+        test.admin(Method::PUT, &choice, Some(body))
+    };
+    let report = |services: Value| {
+        let body = json!({"settings": "s", "problem": null, "services": services});
+        let path = format!("{}/report", path(&server));
+        let (test, server) = (&test, &server);
+        async move { assert_eq!(test.put(server, &path, body).await.status, 204) }
+    };
+    let state = |id: Option<&str>, problem: Option<&str>| json!([{"type": "logs", "config_id": id, "problem": problem, "summary": "9 GB free"}]);
+    let free = || "9 GB free".to_owned();
+
+    assert_eq!(usage().await, (ServiceUse::Off, String::new()));
+    choose(true).await;
+    assert_eq!(usage().await, (ServiceUse::Unknown, String::new()));
+    let id = test.current(&server).await.run.remove(0).config_id;
+    report(json!([])).await;
+    assert_eq!(usage().await, (ServiceUse::Waiting, String::new()));
+    report(state(None, None)).await;
+    assert_eq!(usage().await, (ServiceUse::Waiting, free()));
+    report(state(Some("older"), Some("no"))).await;
+    assert_eq!(usage().await, (ServiceUse::Waiting, free()));
+    report(state(Some(&id), None)).await;
+    assert_eq!(usage().await, (ServiceUse::Running, free()));
+    report(state(Some(&id), Some("no"))).await;
+    let failed = ServiceUse::Failed {
+        problem: "no".into(),
+    };
+    assert_eq!(usage().await, (failed, free()));
+
+    choose(false).await;
+    assert_eq!(usage().await, (ServiceUse::Stopping, free()));
+    report(state(None, None)).await;
+    assert_eq!(usage().await, (ServiceUse::Off, free()));
+
+    choose(true).await;
+    let nothing = json!({"id": "v2", "services": []});
+    test.put(&server, &offer, nothing).await;
+    assert_eq!(usage().await.0, ServiceUse::Gone);
+    choose(false).await;
+    assert_eq!(test.members().await[0].services, []);
+}
+
+#[tokio::test]
+async fn services_that_make_no_sense_are_refused() {
+    let test = TestHub::new();
+    let (server, phone) = (test.member("server").await, test.member("phone").await);
+    let offer = format!("{}/services", path(&server));
+    test.put(&phone, &offer, offers("v1")).await.failed(403);
+    test.put(&server, &offer, json!({"id": "v1"}))
+        .await
+        .failed(400);
+    let twice = json!({"type": "logs", "port": 1});
+    let twice = json!({"id": "v1", "services": [twice, twice]});
+    test.put(&server, &offer, twice).await.failed(400);
+    test.put(&server, &offer, offers("v1")).await;
+
+    let on = |config: Value| Some(json!({"enabled": true, "config": config}));
+    for (whose, service, body, status) in [
+        (&server, "files", on(json!({})), 404),
+        (&server, "logs", on(json!({"max_gb": 101})), 400),
+        (&server, "logs", Some(json!({"enabled": true})), 400),
+        (&phone, "logs", on(json!({})), 409),
+        (&SecretKey::generate().unwrap(), "logs", on(json!({})), 404),
+    ] {
+        let path = format!("{}/services/{service}", path(whose));
+        test.admin(Method::PUT, &path, body).await.failed(status);
+    }
+    assert_eq!(test.current(&phone).await.services, []);
+    let info: HubInfo = test.admin(Method::GET, "/v1/hub", None).await.json();
+    let logs = ServiceInfo {
+        service: ServiceType::Logs,
+        single: true,
+    };
+    assert_eq!(info.services, [logs]);
+}
+
 /// The web page is written against these types. Run with `UPDATE_TYPES=1` to write them.
 #[test]
 fn the_web_page_knows_the_current_types() {
     use crate::links::PeerLink;
     use crate::store::{DeviceTraffic, Paths};
+    use meshy_core::services::{Choice, Kind, ServiceOption};
     use meshy_core::settings::Provider;
     use meshy_core::traffic::Bytes;
     use ts_rs::{Config, TS};
@@ -696,10 +844,19 @@ fn the_web_page_knows_the_current_types() {
         Settings::decl(&config),
         Link::decl(&config),
         Bytes::decl(&config),
+        ServiceType::decl(&config),
+        ServiceInfo::decl(&config),
         HubInfo::decl(&config),
         SettingsUse::decl(&config),
         PeerLink::decl(&config),
         Links::decl(&config),
+        Choice::decl(&config),
+        Kind::decl(&config),
+        ServiceOption::decl(&config),
+        Offer::decl(&config),
+        ServiceUse::decl(&config),
+        MemberService::decl(&config),
+        ServiceChoice::decl(&config),
         MemberInfo::decl(&config),
         Paths::decl(&config),
         DeviceTraffic::decl(&config),
