@@ -250,7 +250,8 @@ def test_the_relay_is_used_while_udp_is_blocked(mesh, hub):
     assert_traffic_is_reported(hub, pair, "relayed")
     for node in pair:
         node.run(BLOCK.format("D"))
-    wait_until(lambda: all_linked(pair, "direct"), 60, "a direct path is found")
+    # All, as one still connecting would connect to a node that the next test has restarted
+    wait_until(lambda: all_linked(mesh, "direct"), 60, "a direct path is found")
     assert_all_ping(pair)
 
 
