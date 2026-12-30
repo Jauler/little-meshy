@@ -1,10 +1,9 @@
 # Shared clipboard
 
 Status: works between Linux devices and Android, in the E2E tests with sway and an emulated phone.
-Tried by hand on 2026-12-30 with a OnePlus 5 (Android 10) in the same Wi-Fi: both directions, the
-tile, the notices, the screen off, and a copy missed while locked that came after unlocking.
-Not tested: KDE, the tile on Android 14 and later, which needs a different call, and a night on
-battery.
+Tried by hand on 2026-12-30 with a OnePlus 5 (Android 10) and a Pixel 8 (Android 17) in the same
+Wi-Fi: both directions, the tile, the screen off, forced deep sleep, and a copy missed while locked
+that came after unlocking. Not tested: KDE, and a night on battery.
 
 | Part | Where | What it does |
 |---|---|---|
@@ -68,8 +67,13 @@ Made with the project owner in December 2026, unless something else is said.
   the notice.
 - **Copies can be missed while the phone sleeps,** as Android can block the app's network then
   (see [battery.md](battery.md)). When the phone is unlocked, it asks the others once. That's a
-  small request to each Linux device. Android 10 didn't block it in forced deep sleep, because the
-  VPN is a foreground service: copies arrived within 2 s (tried on a phone, on USB power).
+  small request to each Linux device.
+- **In forced deep sleep copies still arrived,** within 2 s, on Android 10 and on Android 17 on
+  battery. The VPN is a foreground service, and those are exempt from the block. In a real night the
+  processor may sleep as well, which wasn't tested.
+- **Notices need a visible activity** from Android 13 on. The app has no permission for notifications,
+  and without it Android drops a toast unless the app is in front. So the activity behind "Send to
+  my devices" and the tile can't be seen, but stays until its notice is shown, for at most 4 s.
 - **After unlocking, only what was copied since the screen went off counts.** The app can't see when
   the user copies something on the phone itself, but that only happens while the screen is on.
   So nothing they copied by hand is replaced by something older.
