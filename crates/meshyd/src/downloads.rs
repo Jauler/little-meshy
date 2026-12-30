@@ -185,7 +185,9 @@ impl Folder for UserFolder {
 
     fn free(&self) -> io::Result<u64> {
         let disk = as_user(&self.user, || Ok(statvfs(&self.folder)?))?;
-        Ok(disk.blocks_available() * disk.fragment_size())
+        let (blocks, size) = (disk.blocks_available(), disk.fragment_size());
+        #[allow(clippy::useless_conversion)] // they have 32 bits on 32-bit ARM
+        Ok(u64::from(blocks) * u64::from(size))
     }
 
     fn create(&self, id: &str, _: &str) -> io::Result<File> {
