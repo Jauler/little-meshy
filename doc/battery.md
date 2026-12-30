@@ -55,7 +55,7 @@ the others:
   "wireguard": {
     "persistent_keepalive": {"vpn": null, "proxying": null, "stun": null, "direct": 25}
   },
-  "derp": {"tcp_keepalive": 600, "derp_keepalive": 600, "enable_polling": false},
+  "derp": {"tcp_keepalive": 125, "derp_keepalive": 600, "enable_polling": false},
   "direct": {
     "endpoint_interval_secs": 120,
     "on_demand": {"upgrade_bytes_per_sec": 120, "idle_bytes_per_sec": 100, "idle_timeout_secs": 300}
@@ -70,7 +70,7 @@ the others:
 | `stun`, `vpn: null` | The same, for the STUN peer and VPN servers | Behind NAT, a VPN server can't send us anything new after a quiet period, until we send first |
 | `on_demand` | Only peers with traffic get a direct path, see [below](#direct-paths-on-demand) | Single small messages stay on the relay |
 | `direct: 25` | Only busy peers pay for it, so it can be short | A dead direct path is noticed after 75 s, three times the value |
-| `tcp_keepalive: 600` | See below | An idle dead relay connection is noticed after about 10 minutes |
+| `tcp_keepalive: 125` | See [below](#relay-tcp-keepalive) | An idle dead relay connection is noticed after about 2.5 minutes |
 | `derp_keepalive: 600` | Asks the relay to send less often | [Our hub](hub.md) follows it, `derper` and Nord's don't |
 | `enable_polling: false` | It only turns off `proxying` keepalives, which are off already | None |
 | `endpoint_interval_secs: 120` | STUN polls this often while a connected peer is relayed | Finding a new endpoint can take longer. Above 120, starting meshnet fails (read in code) |
@@ -225,6 +225,14 @@ requested from the server. Upstream hardcodes our side to 25 s. Unset, it still 
 - **The price is noticing a dead connection later** when nothing is being sent: after
   the idle time plus 25 s, but never before `TCP_USER_TIMEOUT`, 125 s (tested on Linux
   with scaled-down values). Until then others can't reach the node through the relay.
+- **125 s, and not 600 s as at first.** On 2026-12-30 a phone was shown as disconnected after
+  deep doze. Awake for 3 minutes, it still held a dead connection, because nothing had been
+  sent on it. A Linux node was unreachable for 9 minutes, it seems for the same reason.
+  Shorter than `TCP_USER_TIMEOUT` gains little, as nothing is dropped before that. The price
+  is one more probe every 125 s on an idle phone. With a 10 s modem tail that's up to 8% more
+  time with the modem on (calculated, not measured; the 16% above are with 600 s).
+- **It doesn't help during doze**: Android blocks the app's network then, and the timer
+  probably stands still while the phone sleeps. It counts from when the phone is awake.
 - It has no effect with `poll_keepalive` when the relay supports it, because TCP
   keepalives are then off.
 

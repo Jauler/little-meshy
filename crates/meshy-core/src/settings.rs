@@ -77,7 +77,7 @@ impl Default for Settings {
             keepalive_direct_secs: 25,
             keepalive_relayed_secs: 0,
             keepalive_stun_secs: 0,
-            relay_tcp_keepalive_secs: 600,
+            relay_tcp_keepalive_secs: 125,
             wireguard_poll_ms: 1000,
             multicast: false,
             extra: Map::new(),
@@ -242,7 +242,7 @@ mod tests {
                 "polling": {"wireguard_polling_period": 1000},
             },
             "derp": {
-                "tcp_keepalive": 600,
+                "tcp_keepalive": 125,
                 "derp_keepalive": 600,
                 "enable_polling": false,
                 "use_built_in_root_certificates": true,
@@ -294,7 +294,7 @@ mod tests {
         let features = settings.features();
         assert_eq!(features["ipv6"], true);
         assert_eq!(features["derp"]["poll_keepalive"], true);
-        assert_eq!(features["derp"]["tcp_keepalive"], 600);
+        assert_eq!(features["derp"]["tcp_keepalive"], 125);
         assert_eq!(features["direct"], Value::Null);
     }
 
