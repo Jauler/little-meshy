@@ -2029,7 +2029,7 @@ dependencies = [
 
 [[package]]
 name = "meshy-android"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "ipnet",
  "meshy-client",
@@ -2044,7 +2044,7 @@ dependencies = [
 
 [[package]]
 name = "meshy-client"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "axum",
  "http-body-util",
@@ -2063,7 +2063,7 @@ dependencies = [
 
 [[package]]
 name = "meshy-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.3",
@@ -2083,7 +2083,7 @@ dependencies = [
 
 [[package]]
 name = "meshy-hub"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -2114,7 +2114,7 @@ dependencies = [
 
 [[package]]
 name = "meshy-telio"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "meshy-core",
  "serde",
@@ -2126,7 +2126,7 @@ dependencies = [
 
 [[package]]
 name = "meshyd"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "clap",
  "futures",
