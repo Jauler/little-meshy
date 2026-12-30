@@ -20,7 +20,8 @@ use tokio::time::{sleep_until, Instant};
 use tracing::{debug, info, info_span, trace, warn, Instrument};
 
 use crate::config::Node;
-use crate::hub::Current;
+use crate::hub::{prove_member, Current, Proof};
+use crate::keys::{PublicKey, SecretKey};
 use crate::member::Contact;
 use crate::services::{
     Config, Offer, Offers, Restart, Rules, Run, ServiceName, ServiceReport, ServiceState,
@@ -153,6 +154,8 @@ pub struct Provider {
 /// What is known about the network
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Known {
+    /// This device's own
+    key: Option<SecretKey>,
     members: Vec<Node>,
     services: Vec<Provider>,
 }
@@ -208,6 +211,36 @@ impl Manager {
         members.find(|m| IpAddr::V4(m.ip) == address).cloned()
     }
 
+    /// Shows another member that `said` comes from this device's little-meshy. The mesh address
+    /// alone doesn't tell that, as every program on a device has the same one. `None` while this
+    /// device is in no network.
+    ///
+    /// Nothing else is in it. If somebody could send it again, `said` needs something that is
+    /// different each time and chosen by the other end.
+    pub fn prove(&self, service: &ServiceName, to: &PublicKey, said: &[&[u8]]) -> Option<Proof> {
+        let known = self.known.borrow();
+        let own = known.key.as_ref()?;
+        let order = [&own.public(), to];
+        prove_member(own, to, order, &service.to_string(), said)
+    }
+
+    /// Whether a member's little-meshy made this proof with [`prove`](Self::prove), for this
+    /// device
+    pub fn is_proven(
+        &self,
+        service: &ServiceName,
+        from: &PublicKey,
+        said: &[&[u8]],
+        proof: &Proof,
+    ) -> bool {
+        let known = self.known.borrow();
+        let expected = known.key.as_ref().and_then(|own| {
+            let order = [from, &own.public()];
+            prove_member(own, from, order, &service.to_string(), said)
+        });
+        expected.is_some_and(|expected| expected == *proof)
+    }
+
     /// Asks the hub again and waits for the answer, for when a service can't be reached at its
     /// contact. Does nothing if that was just done.
     pub async fn refresh(&self) {
@@ -229,8 +262,8 @@ impl Manager {
         &self.offers
     }
 
-    /// Takes over what the hub said
-    pub(crate) fn apply(&self, current: &Current) {
+    /// Takes over what the hub said. `key` is this device's own.
+    pub(crate) fn apply(&self, current: &Current, key: &SecretKey) {
         let own = &current.mesh.node;
         let mut members = vec![own.clone()];
         members.extend(current.mesh.peers.iter().map(|p| p.node.clone()));
@@ -243,7 +276,11 @@ impl Manager {
             })
         });
         let services = services.collect();
-        self.know(Known { members, services });
+        self.know(Known {
+            key: Some(key.clone()),
+            members,
+            services,
+        });
         self.want(Wanted {
             own: Some(own.clone()),
             run: current.run.clone(),

@@ -36,6 +36,8 @@ pub struct Hidden<const N: usize>([u8; N]);
 
 /// Lets one device join, once
 pub type InviteSecret = Hidden<16>;
+/// A random value, to notice when something old is sent again
+pub type Nonce = Hidden<16>;
 /// Shows that the sender has a private key, without revealing it
 pub type Proof = Hidden<32>;
 
@@ -249,6 +251,20 @@ pub fn authenticate(header: &str, hub: &SecretKey) -> Option<PublicKey> {
     let key = PublicKey::from_url(key).ok()?;
     let sent = Proof::try_from(sent.to_owned()).ok()?;
     (token(hub, &key)? == sent).then_some(key)
+}
+
+/// Shows one member that something comes from another one, for services. Whoever has either
+/// private key calculates the same, so both have to be named in the order of who says it to whom.
+pub(crate) fn prove_member(
+    own: &SecretKey,
+    other: &PublicKey,
+    [from, to]: [&PublicKey; 2],
+    service: &str,
+    said: &[&[u8]],
+) -> Option<Proof> {
+    let mut parts: Vec<&[u8]> = vec![from.as_bytes(), to.as_bytes(), service.as_bytes()];
+    parts.extend(said);
+    prove(own, other, "meshy service v1", &parts)
 }
 
 /// What a member should be doing

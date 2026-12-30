@@ -1,7 +1,9 @@
 package lt.meshy.app
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
@@ -12,6 +14,7 @@ import android.os.Build
 import android.util.Log
 import java.net.Inet4Address
 import java.util.concurrent.Executors
+import uniffi.meshy_android.Copied
 import uniffi.meshy_android.Downloads
 import uniffi.meshy_android.FileSender
 import uniffi.meshy_android.MeshException
@@ -20,6 +23,7 @@ import uniffi.meshy_android.Overview
 import uniffi.meshy_android.Platform
 import uniffi.meshy_android.Receiving
 import uniffi.meshy_android.Reported
+import uniffi.meshy_android.Shared
 import uniffi.meshy_android.Status
 import uniffi.meshy_android.TunnelSettings
 import uniffi.meshy_android.keepReport
@@ -43,6 +47,9 @@ class MeshVpnService : VpnService(), Platform {
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             .build()
         connectivity.registerNetworkCallback(request, networkCallback)
+        registerReceiver(screen, IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
+            addAction(Intent.ACTION_USER_PRESENT)
+        })
         current = this
     }
 
@@ -100,6 +107,7 @@ class MeshVpnService : VpnService(), Platform {
         current = null
         isOn = false
         connectivity.unregisterNetworkCallback(networkCallback)
+        unregisterReceiver(screen)
         worker.execute(::stopNode)
         worker.shutdown()
         super.onDestroy()
@@ -122,6 +130,16 @@ class MeshVpnService : VpnService(), Platform {
 
     // Both VpnService and Platform have this function
     override fun protect(socket: Int): Boolean = super<VpnService>.protect(socket)
+
+    override fun showCopied(text: String) = setClipboard(text)
+
+    /** Copies from other devices are missed while the phone sleeps */
+    private val screen = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            Log.d(TAG, "${intent.action}")
+            if (intent.action == Intent.ACTION_USER_PRESENT) node?.pickedUp() else node?.putAway()
+        }
+    }
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) =
@@ -178,6 +196,15 @@ class MeshVpnService : VpnService(), Platform {
 
         /** Sends the logs of the last hours, or keeps them until the next start. Blocks long. */
         fun report(text: String): Reported = current?.node?.report(text) ?: keepReport(text)
+
+        /** Sends a text to the clipboard of the other devices. Blocks for up to half a minute. */
+        fun share(text: String): Shared = running().share(text)
+
+        /** The newest text that was copied on any device. Blocks just as long. */
+        fun newestCopy(): Copied? = running().newestCopy()
+
+        private fun running(): MeshNode =
+            current?.node ?: throw MeshException.Failed("little-meshy is off")
 
         /** Makes a running node ask the hub for changes. */
         fun start(context: Context) {

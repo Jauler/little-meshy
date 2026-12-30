@@ -283,6 +283,14 @@ class Phone(Node):
         answer = self.run(f"echo {text} | nc -w 4 {ip} {port}", check=False)
         return answer.stdout.strip() if answer.returncode == 0 else None
 
+    def paste(self):
+        """What is on the clipboard"""
+        self.asked += 1
+        self.run(f"am start -n {self.APP}/lt.meshy.app.DebugPasteActivity --es id {self.asked}")
+        read = lambda: self.run(f"run-as {self.APP} cat files/pasted", check=False).stdout
+        wait_until(lambda: read().split("\n")[0].strip() == str(self.asked), 10, "the app pastes")
+        return read().split("\n", 1)[1]
+
     def open_screen(self):
         self.run(f"am start -n {self.APP}/lt.meshy.app.MainActivity")
         wait_until(lambda: self.view("word") is not None, 20, "the screen is there")

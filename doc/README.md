@@ -14,6 +14,7 @@ same change if it stops being true.
 | [reports.md](reports.md) | Reports of problems: what causes one, the debug history, the log collector |
 | [lan-routing.md](lan-routing.md) | Access to LANs behind nodes, routes, exit nodes |
 | [battery.md](battery.md) | Keepalives, relay settings, or anything that sends packets while idle |
+| [clipboard.md](clipboard.md) | The shared clipboard: the service, the protocol, desktops and phones |
 | [files.md](files.md) | Sending files between devices: the protocol, where they are stored, `meshy send` |
 | [stun.md](stun.md) | Direct connections through NAT, and the server they need |
 | [testing.md](testing.md) | **Any code**: which level to test at, and how to run Linux, Android and Windows |

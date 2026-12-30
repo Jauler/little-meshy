@@ -265,8 +265,9 @@ requested from the server. Upstream hardcodes our side to 25 s. Unset, it still 
   Shorter than `TCP_USER_TIMEOUT` gains little, as nothing is dropped before that. The price
   is one more probe every 125 s on an idle phone. With a 10 s modem tail that's up to 8% more
   time with the modem on (calculated, not measured; the 16% above are with 600 s).
-- **It doesn't help during doze**: Android blocks the app's network then, and the timer
-  probably stands still while the phone sleeps. It counts from when the phone is awake.
+- **It probably doesn't help during doze**: the timer stands still while the processor sleeps, and
+  counts from when the phone is awake. Android can also block the app's network then, but in forced
+  deep doze it didn't on two phones ([clipboard.md](clipboard.md)). A real night wasn't tested.
 - 0 turns it off on our side.
 - It has no effect with `poll_keepalive` when the relay supports it, because TCP
   keepalives are then off.

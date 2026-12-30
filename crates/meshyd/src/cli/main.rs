@@ -1,7 +1,9 @@
 //! `meshy`, the command line tool.
 
+mod clipboard;
 mod desktop;
 mod send;
+mod wayland;
 
 use std::ffi::OsString;
 use std::io::IsTerminal;
@@ -14,6 +16,7 @@ use meshy_core::status::{Link, Status};
 use meshy_core::Cause;
 use meshyd::settings::SocketPath;
 use meshyd::socket;
+use tracing_subscriber::filter::{EnvFilter, LevelFilter};
 
 /// Sets up and shows the little-meshy network
 #[derive(Parser)]
@@ -25,6 +28,18 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Connect this desktop's clipboard with the other devices. Start it with the desktop.
+    Clipboard {
+        #[command(flatten)]
+        socket: SocketPath,
+    },
+    /// Send what is on this desktop's clipboard to the other devices, or another text
+    Copy {
+        /// Instead of the clipboard. With "-" it's read from the input.
+        text: Vec<String>,
+        #[command(flatten)]
+        socket: SocketPath,
+    },
     /// Join a network with an invite from its hub
     Join {
         /// The invite. Without it you're asked, which keeps it out of the shell's history.
@@ -37,6 +52,11 @@ enum Command {
         /// Also if the hub can't be told. It keeps listing this machine then.
         #[arg(long)]
         force: bool,
+        #[command(flatten)]
+        socket: SocketPath,
+    },
+    /// Print the newest text that was copied on any device
+    Paste {
         #[command(flatten)]
         socket: SocketPath,
     },
@@ -76,8 +96,10 @@ enum Command {
 }
 
 fn main() -> ExitCode {
+    let filter = EnvFilter::builder().with_default_directive(LevelFilter::WARN.into());
     tracing_subscriber::fmt()
-        .with_max_level(tracing_subscriber::filter::LevelFilter::WARN)
+        // The same variable as for meshyd
+        .with_env_filter(filter.with_env_var("MESHY_LOG").from_env_lossy())
         .with_writer(std::io::stderr)
         .without_time()
         .with_target(false)
@@ -93,6 +115,9 @@ fn main() -> ExitCode {
 
 fn run(command: Command) -> Result<(), Cause> {
     match command {
+        Command::Clipboard { socket } => clipboard::watch(&socket),
+        Command::Copy { text, socket } => clipboard::copy(&text, &socket),
+        Command::Paste { socket } => clipboard::paste(&socket),
         Command::Join { invite, socket } => {
             let invite = invite.map_or_else(read_invite, Ok)?;
             match ask(&socket, &Request::Join(Token(invite)))? {

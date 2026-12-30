@@ -1,8 +1,8 @@
 # Architecture
 
 Status: Linux and Android nodes join a hub and reach each other's mesh IPs. They can run
-[services](services.md). So far they collect [reports of problems](reports.md) and
-receive [files](files.md).
+[services](services.md). So far they collect [reports of problems](reports.md), share the
+[clipboard](clipboard.md) and receive [files](files.md).
 
 ## Crates
 
@@ -67,7 +67,7 @@ Assumed, not tested:
 - Android without root can't route a LAN for others, or read the clipboard in the
   background.
 - A root daemon on Linux can't reach the desktop clipboard without a helper in the
-  user's session.
+  user's session (true, see [clipboard.md](clipboard.md)).
 
 ## The engine
 
@@ -110,7 +110,8 @@ This is the one place where the layers don't separate cleanly:
 ## Android decisions
 
 - `VpnService` keeps the app alive while the tunnel is open, so there is no foreground
-  notification, except while [files](files.md#android) are being sent. Android starts the service again if the app dies.
+  notification, except while [files](files.md#android) are being sent. Android starts the
+  service again if the app dies.
 - libtelio can't see network changes on Android. The app reports them, but only when an
   IPv4 address changed (`NetworkTracker`), because reconnecting interrupts connections.
 - Backups are off, since they would copy the private key.

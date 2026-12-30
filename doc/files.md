@@ -76,6 +76,8 @@ Made with the project owner in December 2026, unless something else is said.
 - Only `content:` addresses are sent. With a path, another app could name one of our own files.
 - Some apps hand over a stream instead of a file. It's copied first, because continuing after an
   interruption needs a file. Text becomes a small `.txt` file.
+  For text the share menu also has "Send to my devices", which puts it on the
+  [clipboards](clipboard.md) of the others instead.
 - The permission to read a shared file ends with the screen that got it, so it's handed on to
   `SendService`, which keeps it until `stopSelf` with the id of that share.
 - **Sleep doesn't stop a transfer.** Android counts an app with an open VPN as a "bound foreground

@@ -16,14 +16,14 @@ use nix::sys::statvfs::statvfs;
 use nix::unistd::{geteuid, setfsgid, setfsuid, Uid, User};
 use tracing::{debug, info};
 
+use crate::people;
+
 /// Unfinished files start with a dot, which hides them, and end with this
 const UNFINISHED: &str = ".meshy-part";
 /// More of the same name would be a mistake
 const MOST_NUMBERS: u32 = 10_000;
 /// In a notification
 const MOST_NAMES: usize = 5;
-/// Those that people get, on Debian and most others
-const PEOPLE: std::ops::Range<u32> = 1000..60_000;
 
 pub struct Downloads {
     /// Unless the admin chooses another one
@@ -33,61 +33,31 @@ pub struct Downloads {
 impl Downloads {
     #[allow(clippy::new_without_default)] // It looks at the system
     pub fn new() -> Self {
-        let users = fs::read_to_string("/etc/passwd").unwrap_or_else(|error| {
-            debug!(%error, "can't read the list of users");
-            String::new()
-        });
-        let user = first_person(&users).unwrap_or("root").to_owned();
-        debug!(user, "received files would go to this user");
-        Self { user }
+        Self {
+            user: people::default_user(),
+        }
     }
-}
-
-/// The user of a machine that only one person uses. The list is in the format of `/etc/passwd`.
-fn first_person(users: &str) -> Option<&str> {
-    let people = users.lines().filter_map(|line| {
-        let mut parts = line.split(':');
-        let (name, id) = (parts.next()?, parts.nth(1)?.parse().ok()?);
-        let shell = parts.nth(3)?;
-        let can_log_in = !shell.ends_with("/nologin") && !shell.ends_with("/false");
-        (PEOPLE.contains(&id) && can_log_in).then_some((id, name))
-    });
-    people.min().map(|(_, name)| name)
 }
 
 impl Storage for Downloads {
     fn options(&self) -> Vec<ServiceOption> {
-        let text = |name: &str, label: &str, help: &str, max_length, default: &str| ServiceOption {
-            name: name.into(),
-            label: label.into(),
-            help: help.into(),
+        let folder = ServiceOption {
+            name: "folder".into(),
+            label: "Folder".into(),
+            help: "Where they go. Empty means the user's folder for downloads.".into(),
             kind: Kind::Text {
-                max_length,
-                default: default.into(),
+                max_length: 200,
+                default: String::new(),
             },
         };
-        let user = "Received files belong to this user.";
-        let folder = "Where they go. Empty means the user's folder for downloads.";
-        vec![
-            text("user", "User", user, 32, &self.user),
-            text("folder", "Folder", folder, 200, ""),
-        ]
+        let user = people::option("Received files belong to this user.", &self.user);
+        vec![user, folder]
     }
 
     fn open(&self, config: &Config) -> Result<Arc<dyn Folder>, Cause> {
-        let text = |name: &str| {
-            config
-                .get(name)
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .trim()
-        };
-        let (name, folder) = (text("user"), text("folder"));
-        let user = User::from_name(name)?.ok_or_else(|| format!("there is no user \"{name}\""))?;
-        let me = geteuid();
-        if !me.is_root() && me != user.uid {
-            return Err("only root can store files for other users".into());
-        }
+        let user = people::chosen(config)?;
+        let folder = config.get("folder").and_then(|v| v.as_str());
+        let folder = folder.unwrap_or("").trim();
         let folder = as_user(&user, || prepare(&user, Path::new(folder)));
         let folder = folder.map_err(|e| format!("can't use the folder: {e}"))?;
         info!(user = user.name, folder = %folder.display(), "received files go there");
@@ -298,18 +268,6 @@ mod tests {
     fn me() -> User {
         // The build container has no name for the user, and the tests run as root in there
         User::from_uid(geteuid()).unwrap().unwrap()
-    }
-
-    #[test]
-    fn the_first_person_gets_the_files() {
-        let users = "root:x:0:0:root:/root:/bin/bash\n\
-                     nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n\
-                     backup:x:1000:1000::/var/backups:/usr/sbin/nologin\n\
-                     second:x:1002:1002::/home/second:/bin/bash\n\
-                     first:x:1001:1001:First,,,:/home/first:/usr/bin/zsh\n\
-                     broken\n";
-        assert_eq!(first_person(users), Some("first"));
-        assert_eq!(first_person("root:x:0:0:root:/root:/bin/bash"), None);
     }
 
     #[test]

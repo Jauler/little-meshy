@@ -274,7 +274,7 @@ impl<H: Hub, S: FnMut(&Current) + Send> Member<H, S> {
         // Problems are logged by the engine, and part of its status
         request.await?;
         // After the engine, because services listen on the mesh address
-        self.services.apply(&current);
+        self.services.apply(&current, &self.key);
         self.current = Some(current);
         Ok(())
     }

@@ -26,6 +26,15 @@ pub struct SocketPath {
     pub socket: PathBuf,
 }
 
+impl SocketPath {
+    /// The one for the user's clipboard, next to it
+    pub fn clipboard(&self) -> PathBuf {
+        let name = self.socket.file_stem().unwrap_or_default();
+        let name = format!("{}-clipboard.sock", name.to_string_lossy());
+        self.socket.with_file_name(name)
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Adapter {
