@@ -41,13 +41,38 @@ time, one here and one there.
   containers. A second one waits. The phone needs 3 to 5 GB of memory, so two are too much
   for most computers anyway.
 
+### How often
+
+A complete E2E run takes about 15 minutes, and only one fits on a computer at a time. On
+2026-12-30 three sessions waited for each other, mostly to test the same code before a merge,
+after it, and again on GitHub. So:
+
+| When | Run |
+|---|---|
+| While working | `./dev test -p <crate>`, and the E2E tests that concern the change: a file such as `tests/e2e/test_nat.py`, or `-k` |
+| Before a commit | `./dev check` |
+| Ready for `main` | Merge `main` into the branch **first**, then `check` and one complete E2E run on the result |
+| `main` moved after that run | Merge again, `check`, and only the E2E tests of what both sides touch. GitHub runs the rest |
+| After the push | Nothing here. Watch GitHub's run, which does everything again |
+| A test failed | That test alone, until it passes. All of them again only if the fix can affect others |
+| Only docs, comments or the version changed | No E2E run |
+
+- `--android` includes all the Linux tests, so never run both for the same code.
+- When another branch is about to get into `main`, wait for it before the complete run.
+- **`./dev on … e2e` skips a complete run when the same code has passed already**, in any
+  checkout. It compares the content of all files except docs, `ideas.txt` and `bugs.txt`, so a
+  merge that changes nothing costs nothing. `--again` runs it anyway, to look for tests that
+  fail now and then. The list is `/var/lib/meshy-dev/passed` there.
+- Stopping `./dev on` here doesn't stop the run there. Stop your own there too, by its
+  folder (`readlink /proc/<pid>/cwd`), with SIGINT, so that it removes its containers.
+
 ## Levels
 
 | Level | Covers | Runs |
 |---|---|---|
 | Core unit tests | All logic in `meshy-core` | Every change |
 | OS layer tests | Decisions, and system calls against a real kernel | Every change |
-| Linux E2E | Several nodes, relay, NAT, services, reports | Every change |
+| Linux E2E | Several nodes, relay, NAT, services, reports | Once per change, before it gets into `main` |
 | Android E2E | The same network, with an Android node | Before merging Android or core changes |
 | Windows E2E | Later | Later |
 

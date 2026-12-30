@@ -21,7 +21,8 @@ usage() {
                      the same for the release APK, not signed
 ./dev run <cmd>      any command in the Linux build container
 ./dev run-android    the same in the Android build container
-./dev on <host> ...  tests on another computer over SSH, e.g. ./dev on root@100.64.1.10 e2e
+./dev on <host> ...  tests on another computer over SSH, e.g. ./dev on root@100.64.1.10 e2e;
+                     skips it when the same code has passed already, unless with --again
 U
 }
 

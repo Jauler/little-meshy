@@ -12,8 +12,12 @@ doc wrong, or involves a decision worth keeping, update `doc/` in the same chang
 
 ## Checking changes
 
-`./dev check` has to pass before a commit. Run `./dev e2e` too when nodes might behave
-differently, with `--android` for changes to core or the app. See `doc/testing.md`.
+`./dev check` has to pass before a commit. When nodes might behave differently, the E2E tests
+have to pass too, with `--android` for changes to core or the app. See `doc/testing.md`.
+
+**One complete E2E run per change**, as everyone waits for the same computer: merge `main` first,
+then run it on what will be pushed. Until then, run only the tests that concern the change
+(`-k`). Don't repeat it after the push, GitHub does. Details: `doc/testing.md`, "How often".
 
 Several sessions share this computer, its build cache and the names of the E2E containers. So
 run the slow things on littleworker, where each checkout has its own:
