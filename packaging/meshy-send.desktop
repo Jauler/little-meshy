@@ -1,0 +1,11 @@
+# An entry in the menu for files of file managers that know this standard, such as PCManFM.
+# https://www.freedesktop.org/wiki/Specifications/desktop-actions-spec/
+[Desktop Entry]
+Type=Action
+Name=Send with little-meshy
+Icon=document-send
+Profiles=files;
+
+[X-Action-Profile files]
+MimeTypes=all/allfiles;
+Exec=meshy send --ask %F

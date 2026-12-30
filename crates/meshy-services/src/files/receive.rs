@@ -19,6 +19,7 @@ use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use meshy_core::config::Node;
+use meshy_core::keys::PublicKey;
 use tokio::fs::File;
 use tokio::io::{AsyncRead, AsyncSeekExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, watch, MutexGuard};
@@ -47,6 +48,12 @@ const KEEP_FREE: u64 = 1 << 30;
 const SYNC_EVERY: u64 = 64 << 20;
 
 type Answer = Response<Full<Bytes>>;
+
+pub struct Arrived {
+    pub from: PublicKey,
+    /// What it's called here
+    pub name: String,
+}
 
 /// Why a request isn't carried out. People see the text.
 #[derive(Debug)]
@@ -78,7 +85,7 @@ async fn blocking<T: Send + 'static>(
 enum State {
     Open(File),
     /// All of it is here. Goes on if the request that started it is dropped.
-    Saving(JoinHandle<io::Result<()>>),
+    Saving(JoinHandle<io::Result<String>>),
     Saved,
     Removed,
 }
@@ -93,7 +100,7 @@ struct Upload {
     metadata: Option<HeaderValue>,
     length: u64,
     folder: Arc<dyn Folder>,
-    arrived: mpsc::UnboundedSender<()>,
+    arrived: mpsc::UnboundedSender<Arrived>,
     /// Roughly how much is here. The file knows it exactly.
     got: AtomicU64,
     touched: Mutex<Instant>,
@@ -195,13 +202,16 @@ impl Upload {
         if let State::Saving(saving) = state {
             let saved = saving.await.unwrap_or_else(|e| Err(e.into()));
             *state = State::Removed;
-            saved?;
+            let name = saved?;
             *state = State::Saved;
             // No name, as logs go to another device when something goes wrong
             let (from, size) = (&self.owner.name, self.length);
             info!(id = self.id, size, from, "a file has arrived");
             // Nobody listens any more while the service stops
-            let _ = self.arrived.send(());
+            let _ = self.arrived.send(Arrived {
+                from: self.owner.key,
+                name,
+            });
         }
         Ok(())
     }
@@ -233,7 +243,7 @@ pub struct Receiver(Arc<Inner>);
 struct Inner {
     folder: Mutex<Arc<dyn Folder>>,
     uploads: Mutex<Uploads>,
-    arrived: mpsc::UnboundedSender<()>,
+    arrived: mpsc::UnboundedSender<Arrived>,
 }
 
 struct Uploads {
@@ -246,7 +256,7 @@ struct Uploads {
 
 impl Receiver {
     /// The other end hears of each file that has arrived
-    pub fn new(folder: Arc<dyn Folder>) -> (Self, mpsc::UnboundedReceiver<()>) {
+    pub fn new(folder: Arc<dyn Folder>) -> (Self, mpsc::UnboundedReceiver<Arrived>) {
         let (arrived, others) = mpsc::unbounded_channel();
         let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
         let inner = Inner {
@@ -419,8 +429,8 @@ impl Receiver {
             uploads.count += 1;
             format!("{:x}-{}", uploads.start, uploads.count)
         };
-        let (place, new) = (folder.clone(), id.clone());
-        let file = blocking(move || place.create(&new)).await?;
+        let (place, new, wanted) = (folder.clone(), id.clone(), name.clone());
+        let file = blocking(move || place.create(&new, &wanted)).await?;
         let upload = Arc::new(Upload {
             id: id.clone(),
             owner: member.clone(),

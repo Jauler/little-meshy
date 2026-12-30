@@ -14,8 +14,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p dist
 
-# package <name> <other packages it needs>, with its files in $work/<name> already. The
-# description comes from stdin.
+# package <name> <other packages it needs>, with its files in $work/<name> already, and commands
+# for the installation in $setup. The description comes from stdin.
 package() {
     name=$1 root=$work/$1
     install -D -m 644 LICENSE "$root/usr/share/doc/$name/copyright"
@@ -42,6 +42,7 @@ C
     cat > "$root/DEBIAN/postinst" <<C
 #!/bin/sh
 set -e
+$setup
 if [ "\$1" = configure ] && [ -d /run/systemd/system ]; then
     systemctl daemon-reload
     # On an upgrade, if it was running
@@ -71,12 +72,18 @@ C
 root=$work/meshyd
 install -Ds --strip-program="$strip" -m 755 -t "$root/usr/bin" "$built/meshyd" "$built/meshy"
 install -d -m 755 "$root/etc/meshy"
+install -D -m 644 -t "$root/usr/share/file-manager/actions" packaging/meshy-send.desktop
 cp packaging/meshyd.service "$work"
+# Who is in it may use meshy without root. Not recommended packages, but suggested ones, or a
+# server would get a desktop's libraries.
+setup='getent group meshy > /dev/null || groupadd --system meshy'
 package meshyd "" <<'C'
+Suggests: libnotify-bin, zenity
 Description: little-meshy, a peer-to-peer mesh VPN for personal use
  The daemon meshyd and the command line tool meshy.
 C
 
+setup=
 root=$work/meshy-hub
 install -Ds --strip-program="$strip" -m 755 -t "$root/usr/bin" "$built/meshy-hub"
 install -D -m 644 packaging/hub/hub-deb.toml "$root/etc/meshy-hub/hub.toml"

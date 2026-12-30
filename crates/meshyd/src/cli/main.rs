@@ -1,5 +1,6 @@
 //! `meshy`, the command line tool.
 
+mod desktop;
 mod send;
 
 use std::ffi::OsString;
@@ -58,6 +59,9 @@ enum Command {
         /// The files, and then the name of the device
         #[arg(value_name = "FILES... DEVICE")]
         what: Vec<OsString>,
+        /// Choose the device in a window. For file managers, so only the files come after it.
+        #[arg(long)]
+        ask: bool,
         #[command(flatten)]
         socket: SocketPath,
     },
@@ -111,7 +115,8 @@ fn run(command: Command) -> Result<(), Cause> {
             }
             Ok(())
         }
-        Command::Send { what, socket } => send::send(what, &socket),
+        Command::Send { what, ask, socket } if ask => send::send_from_desktop(what, &socket),
+        Command::Send { what, socket, .. } => send::send(what, &socket),
         Command::Status { json, socket } => match ask(&socket, &Request::Status)? {
             Response::Status(status) if json => {
                 println!("{}", serde_json::to_string_pretty(&status)?);

@@ -6,11 +6,14 @@ mod names;
 mod receive;
 mod send;
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
+use meshy_core::config::Node;
+use meshy_core::keys::PublicKey;
 use meshy_core::manager::{Context, Event, Running, Service};
 use meshy_core::services::{Config, Offer, Rules, ServiceName, ServiceOption};
 use meshy_core::Cause;
@@ -20,7 +23,7 @@ use tokio::time::sleep;
 use tracing::{debug, Instrument};
 
 use crate::listen;
-use receive::Receiver;
+use receive::{Arrived, Receiver};
 
 pub use names::numbered;
 pub use send::{address, Progress, Sender};
@@ -48,10 +51,12 @@ pub trait Folder: Send + Sync + 'static {
     /// In bytes
     fn free(&self) -> io::Result<u64>;
     /// An empty file that people don't see yet. The id only has letters, digits and dashes.
-    fn create(&self, id: &str) -> io::Result<File>;
-    /// Shows it under this name, or a similar one if that exists
-    fn keep(&self, id: &str, name: &str) -> io::Result<()>;
+    fn create(&self, id: &str, name: &str) -> io::Result<File>;
+    /// Shows it under this name, or a similar one if that exists, which it returns
+    fn keep(&self, id: &str, name: &str) -> io::Result<String>;
     fn remove(&self, id: &str) -> io::Result<()>;
+    /// Tells the person that these have arrived from a device. Never none.
+    fn tell(&self, from: &str, names: &[String]);
 }
 
 pub struct Files {
@@ -90,22 +95,25 @@ async fn open(storage: &Arc<dyn Storage>, context: &Context) -> Result<Arc<dyn F
 }
 
 async fn run(storage: Arc<dyn Storage>, mut context: Context) -> Result<(), Cause> {
-    let folder = open(&storage, &context).await?;
+    let mut folder = open(&storage, &context).await?;
     let place = folder.clone();
     spawn_blocking(move || place.clean()).await??;
     let listener = listen(&context).await?;
     let contact = json!({"port": listener.local_addr()?.port()});
-    let (receiver, mut arrived) = Receiver::new(folder);
+    let (receiver, mut arrived) = Receiver::new(folder.clone());
     context.ready(contact.clone());
 
     let mut connections = JoinSet::new();
+    let mut telling = JoinSet::new();
+    let mut batches = Batches::default();
     let mut count = 0;
     loop {
         tokio::select! {
             event = context.next() => match event {
                 Event::Reload => match open(&storage, &context).await {
-                    Ok(folder) => {
-                        receiver.use_folder(folder);
+                    Ok(new) => {
+                        folder = new;
+                        receiver.use_folder(folder.clone());
                         context.ready(contact.clone());
                     }
                     Err(problem) => context.refuse(problem),
@@ -123,19 +131,70 @@ async fn run(storage: Arc<dyn Storage>, mut context: Context) -> Result<(), Caus
                     continue;
                 };
                 debug!(%from, member = member.name, "connected");
-                let connection = receiver.clone().serve(stream, member);
+                batches.connected(&member);
+                let receiver = receiver.clone();
+                let connection = async move {
+                    receiver.serve(stream, member.clone()).await;
+                    member
+                };
                 connections.spawn(connection.in_current_span());
             }
-            Some(ended) = connections.join_next() => ended?,
-            Some(()) = arrived.recv() => {
+            Some(ended) = connections.join_next() => {
+                // They were sent before the connection ended
+                while let Ok(file) = arrived.try_recv() {
+                    count += 1;
+                    batches.arrived(file);
+                }
+                context.status(format!("{count} received"));
+                let member = ended?;
+                if let Some(names) = batches.disconnected(&member) {
+                    let folder = folder.clone();
+                    telling.spawn_blocking(move || folder.tell(&member.name, &names));
+                }
+            }
+            Some(file) = arrived.recv() => {
                 count += 1;
+                batches.arrived(file);
                 context.status(format!("{count} received"));
             }
+            Some(told) = telling.join_next() => told?,
             // Not a timer that always runs, which would wake phones
             () = sleep(TIDY), if receiver.has_uploads() => {
                 receiver.remove_unfinished(receive::EXPIRY).await;
             }
         }
+    }
+}
+
+/// What each device has sent, until it closes its last connection. So the person hears once of
+/// many files, and not of each.
+#[derive(Default)]
+struct Batches(HashMap<PublicKey, Batch>);
+
+#[derive(Default)]
+struct Batch {
+    connections: usize,
+    names: Vec<String>,
+}
+
+impl Batches {
+    fn connected(&mut self, member: &Node) {
+        self.0.entry(member.key).or_default().connections += 1;
+    }
+
+    fn arrived(&mut self, file: Arrived) {
+        self.0.entry(file.from).or_default().names.push(file.name);
+    }
+
+    /// Returns what the person should hear about
+    fn disconnected(&mut self, member: &Node) -> Option<Vec<String>> {
+        let batch = self.0.get_mut(&member.key)?;
+        batch.connections = batch.connections.saturating_sub(1);
+        if batch.connections > 0 {
+            return None;
+        }
+        let names = self.0.remove(&member.key)?.names;
+        (!names.is_empty()).then_some(names)
     }
 }
 

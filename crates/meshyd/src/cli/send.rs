@@ -4,7 +4,7 @@
 use std::ffi::OsString;
 use std::io::{self, IsTerminal, Write};
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use meshy_core::control::{Request, Response};
@@ -16,10 +16,12 @@ use tokio::signal::unix::{signal, SignalKind};
 use tokio::sync::watch;
 use tokio::time::timeout;
 
+use crate::desktop::{self, Notification};
 use crate::{ask, unexpected};
 
 /// How long to tell the other device that we stop
 const GOODBYE: Duration = Duration::from_secs(5);
+const NOBODY: &str = "no device takes files. Turn that on for some on the hub's page.";
 
 /// The last one is the device, as with `cp`
 pub fn send(mut what: Vec<OsString>, socket: &SocketPath) -> Result<(), Cause> {
@@ -33,24 +35,130 @@ pub fn send(mut what: Vec<OsString>, socket: &SocketPath) -> Result<(), Cause> {
         return Err("say what to send and where to: meshy send photo.jpg laptop".into());
     }
     find(&status, &device)?;
-    let files: Vec<PathBuf> = what.into_iter().map(PathBuf::from).collect();
-    // Before anything is sent
-    for file in &files {
-        let named = |e: &dyn std::fmt::Display| format!("{}: {e}", file.display());
-        let data = file.metadata().map_err(|e| named(&e))?;
+    let files = check(what)?;
+    let mut view = View::Terminal;
+    runtime()?.block_on(send_all(&files, &device, socket, &mut view))
+}
+
+/// Asks for the device in a window. Problems are shown as well, as nobody sees the output.
+pub fn send_from_desktop(what: Vec<OsString>, socket: &SocketPath) -> Result<(), Cause> {
+    runtime()?.block_on(async {
+        let mut notification = Notification::default();
+        let result = ask_and_send(what, socket, &mut notification).await;
+        match &result {
+            Ok(None) => {}
+            Ok(Some(sent)) => notification.end(sent, "").await,
+            Err(e) => notification.end("Sending failed", &e.to_string()).await,
+        }
+        result.map(|_| ())
+    })
+}
+
+/// Returns what to say at the end, or nothing if the person changed their mind
+async fn ask_and_send(
+    what: Vec<OsString>,
+    socket: &SocketPath,
+    notification: &mut Notification,
+) -> Result<Option<String>, Cause> {
+    let files = check(what)?;
+    let status = status(socket)?;
+    let devices: Vec<_> = devices(&status).filter(|d| d.name != status.name).collect();
+    if devices.is_empty() {
+        return Err(NOBODY.into());
+    }
+    let Some(device) = desktop::choose(&devices, files.len()).await? else {
+        return Ok(None);
+    };
+    let mut view = View::Desktop(notification);
+    send_all(&files, &device, socket, &mut view).await?;
+    Ok(Some(match files.as_slice() {
+        [file] => format!("{} was sent to {device}", file.name),
+        all => format!("{} files were sent to {device}", all.len()),
+    }))
+}
+
+fn runtime() -> io::Result<tokio::runtime::Runtime> {
+    let mut builder = tokio::runtime::Builder::new_current_thread();
+    builder.enable_all().build()
+}
+
+struct Outgoing {
+    path: PathBuf,
+    name: String,
+    size: u64,
+}
+
+/// Before anything is sent
+fn check(what: Vec<OsString>) -> Result<Vec<Outgoing>, Cause> {
+    let files = what.into_iter().map(|path| {
+        let path = PathBuf::from(path);
+        let named = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+        let data = path.metadata().map_err(|e| named(&e))?;
         if data.is_dir() {
             return Err(named(&"folders can't be sent yet, only files").into());
         }
         if !data.is_file() {
             return Err(named(&"it isn't a file").into());
         }
-    }
-    let runtime = tokio::runtime::Builder::new_current_thread();
-    let runtime = { runtime }.enable_all().build()?;
-    runtime.block_on(send_all(&files, &device, socket))
+        let name = path.file_name().unwrap_or_default();
+        Ok(Outgoing {
+            name: name.to_string_lossy().into_owned(),
+            size: data.len(),
+            path,
+        })
+    });
+    files.collect()
 }
 
-async fn send_all(files: &[PathBuf], device: &str, socket: &SocketPath) -> Result<(), Cause> {
+/// What is being sent right now, for people
+pub struct Current<'a> {
+    pub name: &'a str,
+    device: &'a str,
+    number: usize,
+    of: usize,
+    /// Of all files, in bytes
+    total: u64,
+    /// Of the files before this one
+    done: u64,
+}
+
+impl Current<'_> {
+    pub fn title(&self) -> String {
+        let device = self.device;
+        match self.of {
+            1 => format!("Sending to {device}"),
+            of => format!("Sending to {device}, {} of {of}", self.number),
+        }
+    }
+
+    /// Of all files
+    pub fn percent(&self, sent: u64) -> u64 {
+        percent(self.done + sent, self.total)
+    }
+}
+
+/// Where people see how it goes
+enum View<'a> {
+    Terminal,
+    Desktop(&'a mut Notification),
+}
+
+impl View<'_> {
+    /// Returns when the person wants to stop
+    async fn follow(&mut self, progress: watch::Receiver<Progress>, now: &Current<'_>, size: u64) {
+        match self {
+            Self::Terminal => show_line(progress, now, size).await,
+            Self::Desktop(notification) => notification.follow(progress, now).await,
+        }
+    }
+}
+
+async fn send_all(
+    files: &[Outgoing],
+    device: &str,
+    socket: &SocketPath,
+    view: &mut View<'_>,
+) -> Result<(), Cause> {
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut terminate = signal(SignalKind::terminate())?;
     let mut is_first = true;
@@ -61,41 +169,54 @@ async fn send_all(files: &[PathBuf], device: &str, socket: &SocketPath) -> Resul
         }
         find(&status(socket)?, device)
     });
-    for (done, path) in files.iter().enumerate() {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let mut now = Current {
+        name: "",
+        device,
+        number: 0,
+        of: files.len(),
+        total: files.iter().map(|f| f.size).sum(),
+        done: 0,
+    };
+    for file in files {
+        now.name = &file.name;
+        now.number += 1;
         let progress = sender.progress();
         let result = tokio::select! {
-            result = send_one(&mut sender, path, &name) => result,
-            () = show(progress, path, &name, device) => Ok(()),
+            result = send_one(&mut sender, file) => result,
+            () = view.follow(progress, &now, file.size) => Err("stopped".into()),
             _ = interrupt.recv() => Err("stopped".into()),
             _ = terminate.recv() => Err("stopped".into()),
         };
         clear_line();
+        let name = &file.name;
         if let Err(error) = result {
             // Does nothing if the other device doesn't know about the file
             let _ = timeout(GOODBYE, sender.cancel()).await;
-            let arrived = match (files.len(), done) {
+            let arrived = match (now.of, now.number) {
                 (1, _) => String::new(),
-                (all, done) => format!(". {done} of {all} files have arrived"),
+                (all, number) => format!(". {} of {all} files have arrived", number - 1),
             };
             return Err(format!("{name} wasn't sent to {device}: {error}{arrived}").into());
         }
-        println!("{name} was sent to {device}");
+        if matches!(view, View::Terminal) {
+            println!("{name} was sent to {device}");
+        }
+        now.done += file.size;
     }
     Ok(())
 }
 
-async fn send_one<F>(sender: &mut Sender<F>, path: &Path, name: &str) -> Result<(), Cause>
+async fn send_one<F>(sender: &mut Sender<F>, file: &Outgoing) -> Result<(), Cause>
 where
     F: FnMut() -> Result<SocketAddr, Cause>,
 {
-    let file = tokio::fs::File::open(path).await?;
-    sender.send(name, &file).await
+    let content = tokio::fs::File::open(&file.path).await?;
+    sender.send(&file.name, &content).await
 }
 
 /// Keeps one line up to date. Never ends.
-async fn show(mut progress: watch::Receiver<Progress>, path: &Path, name: &str, device: &str) {
-    let size = tokio::fs::metadata(path).await.map_or(0, |m| m.len());
+async fn show_line(mut progress: watch::Receiver<Progress>, now: &Current<'_>, size: u64) {
+    let (name, device) = (now.name, now.device);
     let mut last_problem = None;
     while io::stderr().is_terminal() || last_problem.is_none() {
         let Progress { sent, problem } = progress.borrow_and_update().clone();
@@ -128,7 +249,7 @@ fn clear_line() {
 
 fn percent(sent: u64, size: u64) -> u64 {
     // Sizes are far from the limit
-    (sent * 100).checked_div(size).unwrap_or(100)
+    (sent * 100).checked_div(size).unwrap_or(100).min(100)
 }
 
 fn status(socket: &SocketPath) -> Result<Status, Cause> {
@@ -152,16 +273,30 @@ fn find(status: &Status, device: &str) -> Result<SocketAddr, Cause> {
     Err(format!("{problem}\n{}", receivers(status).trim_end()).into())
 }
 
-fn receivers(status: &Status) -> String {
-    let mut names = vec![];
-    for provider in status.providers.iter().filter(|p| p.name == NAME) {
+/// A device that takes files
+pub struct Receiving {
+    pub name: String,
+    /// As far as this device knows
+    pub is_offline: bool,
+}
+
+fn devices(status: &Status) -> impl Iterator<Item = Receiving> + '_ {
+    let providers = status.providers.iter().filter(|p| p.name == NAME);
+    providers.map(|provider| {
         let peer = status.peers.iter().find(|p| p.key == provider.member.key);
-        let is_offline = peer.is_some_and(|p| p.link == Link::Offline);
-        let note = if is_offline { " (offline)" } else { "" };
-        names.push(format!("{}{note}", provider.member.name));
-    }
+        Receiving {
+            name: provider.member.name.clone(),
+            is_offline: peer.is_some_and(|p| p.link == Link::Offline),
+        }
+    })
+}
+
+fn receivers(status: &Status) -> String {
+    let names: Vec<_> = devices(status)
+        .map(|d| d.name + if d.is_offline { " (offline)" } else { "" })
+        .collect();
     if names.is_empty() {
-        return "no device takes files. Turn that on for some on the hub's page.\n".into();
+        return format!("{NOBODY}\n");
     }
     format!("these take files: {}\n", names.join(", "))
 }
@@ -211,5 +346,21 @@ mod tests {
             (percent(0, 0), percent(1, 3), percent(3, 3)),
             (100, 33, 100)
         );
+    }
+
+    #[test]
+    fn progress_counts_all_files() {
+        let mut now = Current {
+            name: "b.jpg",
+            device: "laptop",
+            number: 2,
+            of: 3,
+            total: 1000,
+            done: 500,
+        };
+        assert_eq!(now.title(), "Sending to laptop, 2 of 3");
+        assert_eq!(now.percent(250), 75);
+        now.of = 1;
+        assert_eq!(now.title(), "Sending to laptop");
     }
 }

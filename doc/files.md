@@ -1,8 +1,7 @@
 # Sending files
 
-Status: Linux can send and receive, with `meshy send` and the [service](services.md) "files".
-Next, decided in this order: an entry in the file manager PCManFM with notifications, receiving
-on Android, and Android's share button.
+Status: Linux can send and receive, with `meshy send`, the menu of the file manager PCManFM, and
+the [service](services.md) "files". Next are receiving on Android, and Android's share button.
 
 | Part | Where | What it does |
 |---|---|---|
@@ -11,6 +10,7 @@ on Android, and Android's share button.
 | Names | `files/names.rs` in `meshy-services` | Cleans what the sender says |
 | Storage | `downloads.rs` in `meshyd` | A user's folder. Implements the trait `Storage` |
 | Command | `cli/send.rs` in `meshyd` | `meshy send photo.jpg notes.txt laptop` |
+| Desktop | `cli/desktop.rs` in `meshyd`, `packaging/meshy-send.desktop` | `meshy send --ask`: a window to choose the device, and notifications |
 
 ## Decisions
 
@@ -45,6 +45,23 @@ Made with the project owner in December 2026, unless something else is said.
   between a direct path and the relay, not on a real phone.
 - Names of files aren't logged, as logs go to another device when something goes wrong.
 
+- The person hears once about all files that a device sends in one go. That's until it closes its
+  last connection, so `Sender` uses the same one for all files.
+
+## The desktop on Linux
+
+- **An entry in the menu for files,** by the [standard for that](https://www.freedesktop.org/wiki/Specifications/desktop-actions-spec/)
+  that PCManFM knows. Not a program for "Open with", which could become the one that opens
+  files that have none.
+- **`zenity` and `notify-send` do the showing.** The package only suggests them, as recommended
+  ones would bring a desktop's libraries to every server.
+- `meshyd` runs `notify-send` as the user, on the user's bus in `/run/user`.
+- Tried by hand in a container with a virtual screen, PCManFM 1.3.2, dunst and zenity 3.44:
+  choosing, progress, stopping, and the notification about received files. No test repeats that.
+- PCManFM shows the `Tooltip` of an entry instead of its name if there is one (seen).
+- `notify-send` keeps the number of the notification to itself until somebody clicks, unless
+  `stdbuf` makes it write at once (seen).
+
 ## Pitfalls
 
 - **Requests with an `Origin` header are refused.** Browsers add it to everything that isn't just
@@ -60,7 +77,8 @@ Made with the project owner in December 2026, unless something else is said.
   has these rights per thread, so it's done in a thread that ends right after. Other groups of the
   user don't count.
 - Timeouts are 2 minutes, because the network can take 75 s to notice a dead direct path.
-- `meshy send` has to be allowed to use `meshyd`'s socket: as root, or in the group `meshy`.
+- `meshy send` has to be allowed to use `meshyd`'s socket: as root, or in the group `meshy`,
+  which the package creates.
 
 ## Rejected
 

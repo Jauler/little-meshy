@@ -3,7 +3,9 @@
 
 use std::fs::{self, File};
 use std::io::{self, ErrorKind};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::thread;
 
@@ -18,6 +20,8 @@ use tracing::{debug, info};
 const UNFINISHED: &str = ".meshy-part";
 /// More of the same name would be a mistake
 const MOST_NUMBERS: u32 = 10_000;
+/// In a notification
+const MOST_NAMES: usize = 5;
 /// Those that people get, on Debian and most others
 const PEOPLE: std::ops::Range<u32> = 1000..60_000;
 
@@ -184,16 +188,17 @@ impl Folder for UserFolder {
         Ok(disk.blocks_available() * disk.fragment_size())
     }
 
-    fn create(&self, id: &str) -> io::Result<File> {
+    fn create(&self, id: &str, _: &str) -> io::Result<File> {
         as_user(&self.user, || {
             File::create_new(unfinished(&self.folder, id))
         })
     }
 
-    fn keep(&self, id: &str, name: &str) -> io::Result<()> {
+    fn keep(&self, id: &str, name: &str) -> io::Result<String> {
         as_user(&self.user, || {
             for number in 0..MOST_NUMBERS {
-                let path = self.folder.join(numbered(name, number));
+                let name = numbered(name, number);
+                let path = self.folder.join(&name);
                 // Takes the name, as renaming would replace a file that exists. There is a way
                 // to rename without that, but not on every file system.
                 match File::create_new(&path) {
@@ -202,7 +207,7 @@ impl Folder for UserFolder {
                         if renamed.is_err() {
                             let _ = fs::remove_file(&path);
                         }
-                        return renamed;
+                        return renamed.map(|()| name);
                     }
                     Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
                     Err(e) => return Err(e),
@@ -215,6 +220,54 @@ impl Folder for UserFolder {
     fn remove(&self, id: &str) -> io::Result<()> {
         as_user(&self.user, || fs::remove_file(unfinished(&self.folder, id)))
     }
+
+    fn tell(&self, from: &str, names: &[String]) {
+        let title = match names {
+            [_] => format!("A file from {from}"),
+            all => format!("{} files from {from}", all.len()),
+        };
+        if let Err(error) = notify(&self.user, &title, &list(names)) {
+            debug!(%error, user = self.user.name, "can't show a notification");
+        }
+    }
+}
+
+/// The first few, one per line. Notifications can contain markup, so it's taken out.
+fn list(names: &[String]) -> String {
+    let mut lines: Vec<_> = names.iter().take(MOST_NAMES).cloned().collect();
+    if names.len() > MOST_NAMES {
+        lines.push(format!("and {} more", names.len() - MOST_NAMES));
+    }
+    let text = lines.join("\n");
+    let text = text.replace('&', "&amp;").replace('<', "&lt;");
+    text.replace('>', "&gt;")
+}
+
+/// On the user's desktop, if there is one
+fn notify(user: &User, title: &str, text: &str) -> io::Result<()> {
+    let bus = format!("/run/user/{}/bus", user.uid);
+    if !Path::new(&bus).exists() {
+        return Err(io::Error::other("nobody is logged in"));
+    }
+    let mut command = Command::new("timeout");
+    command.args(["10", "notify-send", "--app-name=little-meshy"]);
+    command.args(["--icon=folder-download", "--", title, text]);
+    command.env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={bus}"));
+    command.env("HOME", &user.dir).stdin(Stdio::null());
+    if geteuid() != user.uid {
+        // Also drops root's other groups
+        command.uid(user.uid.as_raw()).gid(user.gid.as_raw());
+    }
+    let output = command.output()?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let problem = String::from_utf8_lossy(&output.stderr);
+    Err(io::Error::other(format!(
+        "{}: {}",
+        output.status,
+        problem.trim()
+    )))
 }
 
 #[cfg(test)]
@@ -296,13 +349,18 @@ mod tests {
         assert!(place.free().unwrap() > 0);
 
         for id in ["1", "2"] {
-            place.create(id).unwrap().write_all(id.as_bytes()).unwrap();
+            place
+                .create(id, "a.txt")
+                .unwrap()
+                .write_all(id.as_bytes())
+                .unwrap();
             // The admin changes something in the middle
             open();
             assert!(folder.join(format!(".{id}.meshy-part")).exists());
-            place.keep(id, "a.txt").unwrap();
+            let kept = place.keep(id, "a.txt").unwrap();
+            assert_eq!(kept, format!("a ({id}).txt"));
         }
-        place.create("3").unwrap();
+        place.create("3", "b.txt").unwrap();
         place.remove("3").unwrap();
         assert!(place.keep("3", "b.txt").is_err());
 
@@ -326,6 +384,14 @@ mod tests {
         assert!(open("no-such-user", "").contains("no user \"no-such-user\""));
         assert!(open(&me().name, "relative").contains("has to start with /"));
         assert!(open(&me().name, "/dev/null/x").contains("/dev/null/x"));
+    }
+
+    #[test]
+    fn notifications_show_the_first_names() {
+        let names = |n: usize| (1..=n).map(|i| format!("<{i}>&")).collect::<Vec<_>>();
+        assert_eq!(list(&names(2)), "&lt;1&gt;&amp;\n&lt;2&gt;&amp;");
+        let many = list(&names(9));
+        assert!(many.ends_with("\n&lt;5&gt;&amp;\nand 4 more"), "{many}");
     }
 
     #[test]

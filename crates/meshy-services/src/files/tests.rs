@@ -57,14 +57,17 @@ impl Folder for Place {
     fn free(&self) -> io::Result<u64> {
         Ok(self.free.load(Ordering::Relaxed))
     }
-    fn create(&self, id: &str) -> io::Result<File> {
+    fn create(&self, id: &str, _: &str) -> io::Result<File> {
         File::create_new(self.path.join(id))
     }
-    fn keep(&self, id: &str, name: &str) -> io::Result<()> {
-        let names = (0..).map(|n| self.path.join("kept").join(numbered(name, n)));
-        let free = names.into_iter().find(|p| !p.exists()).unwrap();
-        fs::rename(self.path.join(id), free)
+    fn keep(&self, id: &str, name: &str) -> io::Result<String> {
+        let mut names = (0..).map(|n| numbered(name, n));
+        let kept = self.path.join("kept");
+        let name = names.find(|n| !kept.join(n).exists()).unwrap();
+        fs::rename(self.path.join(id), kept.join(&name))?;
+        Ok(name)
     }
+    fn tell(&self, _: &str, _: &[String]) {}
     fn remove(&self, id: &str) -> io::Result<()> {
         fs::remove_file(self.path.join(id))
     }
@@ -76,7 +79,7 @@ fn member(name: &str, key: u8) -> meshy_core::config::Node {
 }
 
 /// Everyone who connects is the phone
-async fn start(place: &Arc<Place>) -> (Receiver, SocketAddr, UnboundedReceiver<()>) {
+async fn start(place: &Arc<Place>) -> (Receiver, SocketAddr, UnboundedReceiver<Arrived>) {
     let (receiver, arrived) = Receiver::new(place.clone());
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -416,4 +419,26 @@ async fn it_gives_up_on_a_device_that_never_answers() {
     assert_eq!(error.to_string(), "nobody knows where it is");
     drop(sender);
     assert!(since.elapsed() <= Duration::from_secs(60) && asked > 3);
+}
+
+#[test]
+fn the_person_hears_once_about_many_files() {
+    let (phone, laptop) = (member("phone", 1), member("laptop", 2));
+    let file = |from: &Node, name: &str| Arrived {
+        from: from.key,
+        name: name.into(),
+    };
+    let mut batches = Batches::default();
+    batches.connected(&phone);
+    batches.connected(&phone);
+    batches.connected(&laptop);
+    batches.arrived(file(&phone, "a"));
+    batches.arrived(file(&laptop, "b"));
+    assert_eq!(batches.disconnected(&phone), None, "it's still connected");
+    batches.arrived(file(&phone, "c"));
+    let names = batches.disconnected(&phone).unwrap();
+    assert_eq!(names, ["a", "c"]);
+    assert_eq!(batches.disconnected(&laptop).unwrap(), ["b"]);
+    batches.connected(&phone);
+    assert_eq!(batches.disconnected(&phone), None, "it has only looked");
 }
