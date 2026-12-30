@@ -31,7 +31,7 @@ rtnetlink = "0.23"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "time"] }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "time"] }
 toml = "1.2"
 tracing.workspace = true
 tracing-subscriber.workspace = true

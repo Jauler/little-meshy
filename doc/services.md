@@ -8,7 +8,7 @@ systemd: the hub enables, the service manager on the device runs.
 |---|---|---|
 | Messages | `services.rs` in `meshy-core` | What a service says about itself, what should run, how it's doing |
 | Service manager | `manager.rs` in `meshy-core` | Starts, reloads, stops and restarts services, and answers who runs what |
-| Services | `meshy-services` | The trait `Service` for each one. So far [logs](reports.md), and `Echo` for tests |
+| Services | `meshy-services` | The trait `Service` for each one. So far [logs](reports.md), [files](files.md), and `Echo` for tests |
 | Hub | [hub.md](hub.md#services) | Stores what is enabled, and tells every device |
 
 **It assumes as little as possible about services** (decided by the project owner). Protocols,
@@ -70,6 +70,7 @@ ask, not only services.
 
 - **systemd itself:** Android doesn't have it.
 - **One HTTP server for all services:** not every service fits HTTP, or needs a port at all.
+  [files](files.md) has one of its own.
 - **Permissions on the device:** the hub is trusted, see [membership.md](membership.md).
 - **Multicast (mDNS) to find services:** the log collector matters most when devices can't
   reach each other, and then multicast doesn't work either. It also wakes phones with every

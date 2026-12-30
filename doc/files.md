@@ -1,0 +1,76 @@
+# Sending files
+
+Status: Linux can send and receive, with `meshy send` and the [service](services.md) "files".
+Next, decided in this order: an entry in the file manager PCManFM with notifications, receiving
+on Android, and Android's share button.
+
+| Part | Where | What it does |
+|---|---|---|
+| Receiving | `files.rs`, `files/receive.rs` in `meshy-services` | The service, a server for tus |
+| Sending | `files/send.rs` in `meshy-services` | A client that goes on after a broken connection |
+| Names | `files/names.rs` in `meshy-services` | Cleans what the sender says |
+| Storage | `downloads.rs` in `meshyd` | A user's folder. Implements the trait `Storage` |
+| Command | `cli/send.rs` in `meshyd` | `meshy send photo.jpg notes.txt laptop` |
+
+## Decisions
+
+Made with the project owner in December 2026, unless something else is said.
+
+- **A service that the admin turns on per device.** Sending needs nothing, only receiving does.
+- **Every device of the network may send, without being asked about.** WireGuard proves which
+  device it is. It can't tell which program on it, so any app on a phone could send files to
+  the others. Accepted, as they only end up in the folder for downloads and nothing opens them.
+- **The protocol is [tus](https://tus.io/protocols/resumable-upload) 1.0.0** with the extensions
+  creation, expiration and termination: HTTP that can continue after a broken connection.
+- **It's written by us, on top of `hyper`,** which was there already. The crates for tus were
+  all young, and storing the files is the larger part anyway. An E2E test uses tuspy, a client
+  that isn't ours, to show that we follow the standard.
+- **On Linux files belong to one user,** chosen on the hub's page. By default that's the first
+  one from `/etc/passwd` that people log in with, or root if there is none. The folder is what
+  the desktop uses for downloads, which has another name in some languages. (Proposed
+  to the project owner, not confirmed yet.)
+- **`meshy send` transfers the files itself,** with the rights of whoever runs it. So `meshyd`
+  never reads files for somebody else, and only says where the other device is.
+- **Refused if less than 1 GB would stay free,** counting what other files still need.
+
+## How it behaves
+
+- An unfinished file is hidden: `.<id>.meshy-part` in the same folder. It's removed when the
+  sender stops, after an hour without a request, and when the service starts or stops. Not when its settings change, as files may be arriving.
+- A file never replaces another one. It becomes `photo (1).jpg`.
+- "Sent" means that the file is on the disk of the other device (`fsync`), under its name.
+- The sender tries for 10 minutes after the last progress, or for 1 minute if the device has
+  never answered.
+- Leaving the Wi-Fi doesn't break a transfer, as the addresses in the mesh stay the same. Tested
+  between a direct path and the relay, not on a real phone.
+- Names of files aren't logged, as logs go to another device when something goes wrong.
+
+## Pitfalls
+
+- **Requests with an `Origin` header are refused.** Browsers add it to everything that isn't just
+  reading. Without that check, any web page open on one device could send files to the others.
+- **A request can end at any `await`,** when `hyper` notices that the connection is gone. What
+  an upload has got is therefore read from its file each time, in `Upload::take`, and saving
+  goes on in a task of its own.
+- **The newest request about an upload interrupts the one before.** When a connection dies
+  silently, the old request would otherwise hold the file for 2 minutes, while the sender is
+  already back.
+- **`meshyd` is root, so it takes the user's rights for each step that uses a path** (`as_user`).
+  Otherwise a user could make their folder a link to `/etc/cron.d` and send a file to it. Linux
+  has these rights per thread, so it's done in a thread that ends right after. Other groups of the
+  user don't count.
+- Timeouts are 2 minutes, because the network can take 75 s to notice a dead direct path.
+- `meshy send` has to be allowed to use `meshyd`'s socket: as root, or in the group `meshy`.
+
+## Rejected
+
+- **A protocol of our own,** like that of the log collector: it would have to invent all that tus has.
+- **Plain HTTP `PUT`:** can't continue, and devices with different versions would need both later.
+- **LocalSend's protocol:** more steps per file, and its way to find devices doesn't work in the
+  mesh. It would be the choice for sending to devices without little-meshy.
+- **WebDAV:** far more than sending needs. Maybe later, to browse files.
+- **SFTP:** needs an SSH server with users on every phone.
+- **Checksums and encryption:** WireGuard has both.
+- **Sending the date of a file:** new files would be sorted between old ones.
+
+Left for later: folders, devices that are offline, and showing the name a file got.

@@ -1,6 +1,7 @@
 //! What devices can do for each other. How to write one is in `doc/services.md`.
 
 mod echo;
+pub mod files;
 pub mod logs;
 
 use std::net::SocketAddr;
@@ -10,6 +11,7 @@ use tokio::net::TcpListener;
 use tracing::debug;
 
 pub use echo::Echo;
+pub use files::Files;
 pub use logs::Logs;
 
 /// On the same port as before if possible

@@ -1,5 +1,8 @@
 //! `meshy`, the command line tool.
 
+mod send;
+
+use std::ffi::OsString;
 use std::io::IsTerminal;
 use std::process::ExitCode;
 
@@ -45,6 +48,16 @@ enum Command {
     Report {
         /// What went wrong. It helps to find the right place in the logs.
         text: Vec<String>,
+        #[command(flatten)]
+        socket: SocketPath,
+    },
+    /// Send files to another device: meshy send photo.jpg notes.txt laptop
+    ///
+    /// Without anything, it lists the devices that take files.
+    Send {
+        /// The files, and then the name of the device
+        #[arg(value_name = "FILES... DEVICE")]
+        what: Vec<OsString>,
         #[command(flatten)]
         socket: SocketPath,
     },
@@ -98,6 +111,7 @@ fn run(command: Command) -> Result<(), Cause> {
             }
             Ok(())
         }
+        Command::Send { what, socket } => send::send(what, &socket),
         Command::Status { json, socket } => match ask(&socket, &Request::Status)? {
             Response::Status(status) if json => {
                 println!("{}", serde_json::to_string_pretty(&status)?);

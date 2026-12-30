@@ -8,7 +8,7 @@ Things to maybe do. One per line, newest at the bottom. Delete when done or drop
 - Windows support
 - ESP32 or similar: separate relay-only client
 - Nodes announce their own subnets, accepted only where allowed (doc/membership.md)
-- File sharing: every device can easily send files to and receive files from the others
+- File sharing: the rest of doc/files.md. An entry in PCManFM with notifications, then receiving on Android, then its share button. Later folders, and devices that are offline
 - Clipboard sharing: copy on one device, paste on another with little effort
 - Terminal access to other devices with minimal friction (may depend on the platform)
 - libtelio: treat the relay connection as dead when the relay's own message stops coming. The hub sends it every derp_keepalive seconds, so that setting would decide between battery and noticing it soon (doc/battery.md, doc/hub.md)

@@ -1,0 +1,143 @@
+//! Takes files from the other devices. See `doc/files.md`.
+//!
+//! Contact: `{"port": 41233}`, HTTP with the tus protocol 1.0.0 at `/files`.
+
+mod names;
+mod receive;
+mod send;
+
+use std::fs::File;
+use std::io;
+use std::sync::Arc;
+use std::time::Duration;
+
+use meshy_core::manager::{Context, Event, Running, Service};
+use meshy_core::services::{Config, Offer, Rules, ServiceName, ServiceOption};
+use meshy_core::Cause;
+use serde_json::json;
+use tokio::task::{spawn_blocking, JoinSet};
+use tokio::time::sleep;
+use tracing::{debug, Instrument};
+
+use crate::listen;
+use receive::Receiver;
+
+pub use names::numbered;
+pub use send::{address, Progress, Sender};
+
+pub const NAME: ServiceName = ServiceName::fixed("files");
+
+/// Either side gives a connection up after this long without progress. The network itself can
+/// take 75 s to notice a dead direct path, see `doc/battery.md`.
+const STALL: Duration = Duration::from_secs(120);
+/// How often forgotten files are looked for while there are any
+const TIDY: Duration = Duration::from_secs(600);
+
+/// What differs per platform about where files go. All calls may block.
+pub trait Storage: Send + Sync + 'static {
+    /// What the admin can choose about it
+    fn options(&self) -> Vec<ServiceOption>;
+    /// Makes sure that files can be stored there. Files may be arriving there already.
+    fn open(&self, config: &Config) -> Result<Arc<dyn Folder>, Cause>;
+}
+
+/// Where files go with the current config. All calls may block.
+pub trait Folder: Send + Sync + 'static {
+    /// Removes unfinished files from before the start
+    fn clean(&self) -> io::Result<()>;
+    /// In bytes
+    fn free(&self) -> io::Result<u64>;
+    /// An empty file that people don't see yet. The id only has letters, digits and dashes.
+    fn create(&self, id: &str) -> io::Result<File>;
+    /// Shows it under this name, or a similar one if that exists
+    fn keep(&self, id: &str, name: &str) -> io::Result<()>;
+    fn remove(&self, id: &str) -> io::Result<()>;
+}
+
+pub struct Files {
+    storage: Arc<dyn Storage>,
+}
+
+impl Files {
+    pub fn new(storage: impl Storage) -> Self {
+        Self {
+            storage: Arc::new(storage),
+        }
+    }
+}
+
+impl Service for Files {
+    fn describe(&self) -> Offer {
+        Offer {
+            name: NAME,
+            title: "Receive files".into(),
+            help: "The other devices can send files to this one.".into(),
+            is_single: false,
+            can_reload: true,
+            options: self.storage.options(),
+            rules: Rules::default(),
+        }
+    }
+
+    fn run(&self, context: Context) -> Running<'_> {
+        Box::pin(run(self.storage.clone(), context))
+    }
+}
+
+async fn open(storage: &Arc<dyn Storage>, context: &Context) -> Result<Arc<dyn Folder>, Cause> {
+    let (storage, config) = (storage.clone(), context.config()?);
+    spawn_blocking(move || storage.open(&config)).await?
+}
+
+async fn run(storage: Arc<dyn Storage>, mut context: Context) -> Result<(), Cause> {
+    let folder = open(&storage, &context).await?;
+    let place = folder.clone();
+    spawn_blocking(move || place.clean()).await??;
+    let listener = listen(&context).await?;
+    let contact = json!({"port": listener.local_addr()?.port()});
+    let (receiver, mut arrived) = Receiver::new(folder);
+    context.ready(contact.clone());
+
+    let mut connections = JoinSet::new();
+    let mut count = 0;
+    loop {
+        tokio::select! {
+            event = context.next() => match event {
+                Event::Reload => match open(&storage, &context).await {
+                    Ok(folder) => {
+                        receiver.use_folder(folder);
+                        context.ready(contact.clone());
+                    }
+                    Err(problem) => context.refuse(problem),
+                },
+                Event::Stop => {
+                    connections.shutdown().await;
+                    receiver.remove_unfinished(Duration::ZERO).await;
+                    return Ok(());
+                }
+            },
+            accepted = listener.accept() => {
+                let (stream, from) = accepted?;
+                let Some(member) = context.manager().member(from.ip()) else {
+                    debug!(%from, "not from a member, closing the connection");
+                    continue;
+                };
+                debug!(%from, member = member.name, "connected");
+                let connection = receiver.clone().serve(stream, member);
+                connections.spawn(connection.in_current_span());
+            }
+            Some(ended) = connections.join_next() => ended?,
+            Some(()) = arrived.recv() => {
+                count += 1;
+                context.status(format!("{count} received"));
+            }
+            // Not a timer that always runs, which would wake phones
+            () = sleep(TIDY), if receiver.has_uploads() => {
+                receiver.remove_unfinished(receive::EXPIRY).await;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -10,9 +10,10 @@ use meshy_core::control::{Request, Response, Token};
 use meshy_core::engine::{self, Trigger};
 use meshy_core::manager::Service;
 use meshy_core::Cause;
-use meshy_services::{Echo, Logs};
+use meshy_services::{Echo, Files, Logs};
 use meshy_telio::Telio;
 use meshyd::crash::Marker;
+use meshyd::downloads::Downloads;
 use meshyd::linux::Linux;
 use meshyd::settings::{Settings, SocketPath, StateFolder};
 use meshyd::socket::{self, Asker};
@@ -80,7 +81,10 @@ fn main() -> std::process::ExitCode {
 
 /// What this machine can do for the others
 fn services(settings: &Settings) -> Vec<Arc<dyn Service>> {
-    let mut services: Vec<Arc<dyn Service>> = vec![Arc::new(Logs::new("/var/lib/meshy/collected"))];
+    let mut services: Vec<Arc<dyn Service>> = vec![
+        Arc::new(Logs::new("/var/lib/meshy/collected")),
+        Arc::new(Files::new(Downloads::new())),
+    ];
     if settings.test_services {
         services.push(Arc::new(Echo));
     }

@@ -2148,6 +2148,12 @@ dependencies = [
 name = "meshy-services"
 version = "0.3.0"
 dependencies = [
+ "base64 0.23.1",
+ "futures",
+ "http-body-util",
+ "httpdate",
+ "hyper",
+ "hyper-util",
  "meshy-core",
  "serde",
  "serde_json",

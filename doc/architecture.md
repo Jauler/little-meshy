@@ -1,7 +1,8 @@
 # Architecture
 
 Status: Linux and Android nodes join a hub and reach each other's mesh IPs. They can run
-[services](services.md). The first one collects [reports of problems](reports.md).
+[services](services.md). So far they collect [reports of problems](reports.md) and
+receive [files](files.md).
 
 ## Crates
 

@@ -18,6 +18,9 @@ Releases have an Android app and Debian packages for amd64, arm64 and armhf, `me
     systemctl enable --now meshyd
     meshy join       # asks for the code of the invite
     meshy status     # who is connected, and how
+    meshy send photo.jpg notes.txt laptop
+
+A device takes files once "Receive files" is turned on for it on the hub's page. To use `meshy status` and `meshy send` without root, join the group `meshy`: `groupadd meshy`, `usermod -aG meshy <user>`, restart `meshyd` and log in again.
 
 On Android, scan the QR code of the invite with the camera, or paste its code in the app.
 
