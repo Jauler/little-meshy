@@ -5,6 +5,7 @@ use axum::body::{to_bytes, Body};
 use axum::extract::ConnectInfo;
 use axum::http::Method;
 use meshy_core::hub::authorization;
+use meshy_core::status::Link;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::net::SocketAddr;
@@ -568,6 +569,7 @@ async fn the_web_page_cannot_be_used_by_other_websites() {
 /// The web page is written against these types. Run with `UPDATE_TYPES=1` to write them.
 #[test]
 fn the_web_page_knows_the_current_types() {
+    use crate::links::PeerLink;
     use crate::store::{DeviceTraffic, Paths};
     use meshy_core::settings::{Direct, Provider};
     use meshy_core::traffic::Bytes;
@@ -586,6 +588,7 @@ fn the_web_page_knows_the_current_types() {
         MemberInfo::decl(&config),
         Paths::decl(&config),
         DeviceTraffic::decl(&config),
+        PairTraffic::decl(&config),
         History::decl(&config),
         NewInvite::decl(&config),
         OpenInvite::decl(&config),
@@ -690,9 +693,18 @@ async fn members_report_their_traffic() {
         "?hours=1&member=x",
         "?hours=1&x=1",
     ] {
-        let path = format!("/v1/traffic{bad}");
-        test.admin(Method::GET, &path, None).await.failed(400);
+        for path in ["/v1/traffic", "/v1/traffic/pairs"] {
+            let path = format!("{path}{bad}");
+            test.admin(Method::GET, &path, None).await.failed(400);
+        }
     }
+    let query = "/v1/traffic/pairs?hours=24";
+    let pairs: Vec<PairTraffic> = test.admin(Method::GET, query, None).await.json();
+    assert_eq!(pairs.len(), 1);
+    assert_eq!(
+        (pairs[0].member, pairs[0].peer.key),
+        (phone.public(), laptop.public())
+    );
 
     let links = || async {
         let members = test.admin(Method::GET, "/v1/members", None).await;

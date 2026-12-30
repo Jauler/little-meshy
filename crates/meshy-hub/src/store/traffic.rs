@@ -60,6 +60,19 @@ pub struct DeviceTraffic {
     pub peak: Bytes,
 }
 
+impl DeviceTraffic {
+    fn read(row: &Row) -> rusqlite::Result<Self> {
+        Ok(Self {
+            key: parsed(row, "key")?,
+            paths: Paths::read(row)?,
+            peak: Bytes {
+                sent: row.get("peak_sent")?,
+                received: row.get("peak_received")?,
+            },
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct History {
@@ -73,6 +86,17 @@ pub struct History {
     pub steps: Vec<Paths>,
     /// All members, or the ones that a single member exchanged something with, as it sees it
     pub devices: Vec<DeviceTraffic>,
+}
+
+/// What a member exchanged with another one, as it saw it
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct PairTraffic {
+    #[cfg_attr(test, ts(type = "string"))]
+    pub member: PublicKey,
+    /// The other one
+    #[serde(flatten)]
+    pub peer: DeviceTraffic,
 }
 
 const SUMS: &str = "
@@ -157,16 +181,7 @@ impl Store {
              WHERE {range} GROUP BY members.id ORDER BY members.id"
         );
         let mut query = self.db.prepare(&query)?;
-        let devices = query.query_map(values, |row| {
-            Ok(DeviceTraffic {
-                key: parsed(row, "key")?,
-                paths: Paths::read(row)?,
-                peak: Bytes {
-                    sent: row.get("peak_sent")?,
-                    received: row.get("peak_received")?,
-                },
-            })
-        })?;
+        let devices = query.query_map(values, DeviceTraffic::read)?;
         let devices = devices.collect::<Result<_, _>>()?;
         Ok(History {
             from,
@@ -174,6 +189,24 @@ impl Store {
             steps,
             devices,
         })
+    }
+
+    /// What each two members exchanged in the last `hours`, counted like in the history
+    pub fn pairs(&self, hours: Time, now: Time) -> Result<Vec<PairTraffic>, Refused> {
+        let to = now - now % HOUR + HOUR;
+        let query = format!(
+            "SELECT m.key AS member_key, p.key AS key, {SUMS} FROM traffic
+             JOIN members m ON m.id = traffic.member JOIN members p ON p.id = traffic.peer
+             WHERE hour >= ?1 AND hour < ?2 GROUP BY m.id, p.id ORDER BY m.id, p.id"
+        );
+        let mut query = self.db.prepare(&query)?;
+        let pairs = query.query_map([to.saturating_sub(hours * HOUR), to], |row| {
+            Ok(PairTraffic {
+                member: parsed(row, "member_key")?,
+                peer: DeviceTraffic::read(row)?,
+            })
+        })?;
+        Ok(pairs.collect::<Result<_, _>>()?)
     }
 }
 
@@ -354,6 +387,18 @@ mod tests {
             ]
         );
         assert_eq!(all.steps[0].direct, bytes(30, 30));
+        let pairs = store.pairs(1, NOW).unwrap();
+        let pairs: Vec<_> = pairs.into_iter().map(|p| (p.member, p.peer)).collect();
+        assert_eq!(
+            pairs,
+            [
+                (key(1), own.devices[0].clone()),
+                (key(1), own.devices[1].clone()),
+                (key(2), device(1, bytes(20, 10), bytes(2, 1), none)),
+            ]
+        );
+        assert_eq!(store.pairs(1, NOW + HOUR).unwrap(), []);
+        assert_eq!(store.pairs(2, NOW + HOUR).unwrap().len(), 3);
         let error = store.history(Some(&key(9)), 1, NOW);
         assert!(matches!(error, Err(Refused::NotFound)));
     }

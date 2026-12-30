@@ -24,7 +24,7 @@ use crate::files::FileError;
 
 #[cfg(test)]
 pub use traffic::{DeviceTraffic, Paths};
-pub use traffic::{History, KEEP_HOURS};
+pub use traffic::{History, PairTraffic, KEEP_HOURS};
 
 /// Seconds since 1970
 pub type Time = u64;

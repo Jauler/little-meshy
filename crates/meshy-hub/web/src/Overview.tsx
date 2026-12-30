@@ -1,6 +1,6 @@
 import type { Data } from "./api";
-import { Dot } from "./App";
-import { seen, settingsState, span } from "./text";
+import { Network } from "./Network";
+import { seen, settingsState } from "./text";
 import { NetworkTraffic } from "./Traffic";
 import type { MemberInfo } from "./types";
 
@@ -28,64 +28,10 @@ function notes({ hub, members }: Data): Note[] {
   ];
 }
 
-/** The hub in the middle, devices around it */
-function Map({ members }: { members: MemberInfo[] }) {
-  const places = members.map((member, i) => {
-    const angle = (i / members.length) * 2 * Math.PI - Math.PI / 2;
-    return { member, x: 50 + 37 * Math.cos(angle), y: 50 + 41 * Math.sin(angle) };
-  });
-  return (
-    <div className="map">
-      <div className="legend">
-        <svg width="26" height="6" aria-hidden="true">
-          <path d="M0 3H26" stroke="var(--edge)" strokeWidth="1.5" />
-        </svg>
-        Connected to the hub
-      </div>
-      <div className="plot">
-        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-          {places
-            .filter(({ member }) => member.on_relay)
-            .map(({ member, x, y }) => (
-              <path
-                key={member.key}
-                d={`M50 50L${x.toFixed(1)} ${y.toFixed(1)}`}
-                stroke="var(--edge)"
-                strokeWidth="1.5"
-                vectorEffect="non-scaling-stroke"
-              />
-            ))}
-        </svg>
-        <div className="hub">hub</div>
-        {places.map(({ member, x, y }) => (
-          <a
-            key={member.key}
-            href={`#/devices/${member.name}`}
-            style={{ left: `${x}%`, top: `${y}%` }}
-          >
-            <Dot on={member.on_relay} />
-            {member.name}
-          </a>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 export function Overview({ data }: { data: Data }) {
-  const { hub, members, invites } = data;
+  const { hub, members } = data;
   const online = members.filter((m) => m.on_relay).length;
   const attention = notes(data);
-  const facts = [
-    { label: "Hub", value: "Running", more: `for ${span(hub.now - hub.started_at)}` },
-    { label: "Relay", value: `${online} connected`, more: "these can reach each other" },
-    {
-      label: "Invites",
-      value: `${invites.length} open`,
-      more: invites.length ? `for ${invites.map((i) => i.name).join(", ")}` : "nobody is expected",
-    },
-    { label: "Version", value: hub.version, more: "of the hub" },
-  ];
 
   if (members.length === 0) {
     return (
@@ -122,18 +68,7 @@ export function Overview({ data }: { data: Data }) {
           ))}
         </ul>
       )}
-      <section aria-label="Network map" className="panel network">
-        <Map members={members} />
-        <dl>
-          {facts.map((f) => (
-            <div key={f.label}>
-              <dt>{f.label}</dt>
-              <dd className="value">{f.value}</dd>
-              <dd>{f.more}</dd>
-            </div>
-          ))}
-        </dl>
-      </section>
+      <Network data={data} />
       <section aria-labelledby="devices">
         <h2 id="devices">Devices</h2>
         <div className="panel scroll">

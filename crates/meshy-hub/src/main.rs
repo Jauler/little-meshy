@@ -5,6 +5,7 @@ mod api;
 mod client;
 mod db;
 mod files;
+mod links;
 mod qr;
 mod relay;
 mod store;

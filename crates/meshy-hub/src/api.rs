@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -29,16 +29,16 @@ use meshy_core::config::{self, Node};
 use meshy_core::hub::{authenticate, Current, Invite, InviteSecret, Join, Problem, Report};
 use meshy_core::keys::{PublicKey, SecretKey};
 use meshy_core::settings::{Overrides, Settings};
-use meshy_core::status::Link;
 use meshy_core::traffic::Traffic;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::Notify;
 use tracing::{debug, error, info};
 
+use crate::links::{Links, Reported};
 use crate::qr;
 use crate::relay::{End, Relay};
-use crate::store::{History, OpenInvite, Refused, Store, Time, KEEP_HOURS};
+use crate::store::{History, OpenInvite, PairTraffic, Refused, Store, Time, KEEP_HOURS};
 
 /// Most requests don't come close to this size
 const MAX_REQUEST: usize = 4096;
@@ -57,7 +57,7 @@ pub struct Hub {
     /// What members said last. Not saved, as they say it again.
     pub reports: Mutex<HashMap<PublicKey, Report>>,
     /// How members reached the others when they last said so. Not saved either.
-    pub links: Mutex<HashMap<PublicKey, Links>>,
+    pub links: Mutex<HashMap<PublicKey, Reported>>,
     /// Someone joined or left
     pub members_changed: Notify,
     pub now: fn() -> Time,
@@ -76,7 +76,7 @@ impl Hub {
         self.reports.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn links(&self) -> MutexGuard<'_, HashMap<PublicKey, Links>> {
+    fn links(&self) -> MutexGuard<'_, HashMap<PublicKey, Reported>> {
         self.links.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -120,25 +120,6 @@ pub enum SettingsUse {
     Refused {
         problem: String,
     },
-}
-
-/// How a member reaches the others
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub struct Links {
-    #[cfg_attr(test, ts(type = "number"))]
-    pub reported_at: Time,
-    pub peers: Vec<PeerLink>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub struct PeerLink {
-    #[cfg_attr(test, ts(type = "string"))]
-    pub key: PublicKey,
-    pub link: Link,
-    /// Where packets go. Only known for direct links.
-    pub endpoint: Option<SocketAddr>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -399,16 +380,9 @@ async fn add_traffic(
     debug!(key = %caller, peers = traffic.peers.len(), "a member reported its traffic");
     let now = (hub.now)();
     hub.store().add_traffic(&caller, &traffic, now)?;
-    let peers = traffic.peers.into_iter().map(|p| PeerLink {
-        key: p.key,
-        link: p.link,
-        endpoint: p.endpoint,
-    });
-    let links = Links {
-        reported_at: now,
-        peers: peers.collect(),
-    };
-    hub.links().insert(caller, links);
+    let mut links = hub.links();
+    let before = links.remove(&caller);
+    links.insert(caller, Reported::new(traffic, now, before));
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -479,6 +453,7 @@ pub fn admin_routes(prefix: &str) -> Router<Arc<Hub>> {
         .route(&at("members/{key}"), delete(remove_member))
         .route(&at("members/{key}/settings"), put(set_overrides))
         .route(&at("traffic"), get(traffic))
+        .route(&at("traffic/pairs"), get(traffic_of_pairs))
         .route(&at("settings"), settings)
         .route(&at("settings/check"), post(check_settings))
         .route(&at("invites"), get(list_invites).post(create_invite))
@@ -576,7 +551,7 @@ async fn list_members(State(hub): Shared) -> Result<Json<Vec<MemberInfo>>, Failu
             on_relay: hub.relay.is_connected(&member.key),
             overrides: member.overrides,
             applied: applied(reports.get(&member.key), &wanted),
-            links: links.get(&member.key).cloned(),
+            links: links.get(&member.key).map(|r| r.links.clone()),
         })
     });
     let members: Result<_, Failure> = members.collect();
@@ -596,14 +571,39 @@ async fn traffic(
     State(hub): Shared,
     query: Result<Query<TrafficQuery>, QueryRejection>,
 ) -> Result<Json<History>, Failure> {
-    let bad = |detail: String| Failure::new(StatusCode::BAD_REQUEST, detail);
-    let Query(TrafficQuery { hours, member }) = query.map_err(|e| bad(e.body_text()))?;
-    if !(1..=KEEP_HOURS).contains(&hours) {
-        return Err(bad(format!("ask for 1 to {KEEP_HOURS} hours")));
-    }
+    let Query(TrafficQuery { hours, member }) = query.map_err(bad_query)?;
+    check_hours(hours)?;
     let member = member.map(|m| read_key(&m)).transpose()?;
     let history = hub.store().history(member.as_ref(), hours, (hub.now)())?;
     Ok(Json(history))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PairsQuery {
+    hours: Time,
+}
+
+/// Each member has its own view, so most pairs are there twice
+async fn traffic_of_pairs(
+    State(hub): Shared,
+    query: Result<Query<PairsQuery>, QueryRejection>,
+) -> Result<Json<Vec<PairTraffic>>, Failure> {
+    let Query(PairsQuery { hours }) = query.map_err(bad_query)?;
+    check_hours(hours)?;
+    Ok(Json(hub.store().pairs(hours, (hub.now)())?))
+}
+
+fn bad_query(rejection: QueryRejection) -> Failure {
+    Failure::new(StatusCode::BAD_REQUEST, rejection.body_text())
+}
+
+fn check_hours(hours: Time) -> Result<(), Failure> {
+    if (1..=KEEP_HOURS).contains(&hours) {
+        return Ok(());
+    }
+    let detail = format!("ask for 1 to {KEEP_HOURS} hours");
+    Err(Failure::new(StatusCode::BAD_REQUEST, detail))
 }
 
 async fn remove_member(State(hub): Shared, Path(key): Path<String>) -> Result<StatusCode, Failure> {

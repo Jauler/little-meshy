@@ -125,21 +125,46 @@ td.end { text-align: right; }
 .attention li { min-height: 48px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .attention a { flex: none; padding: 10px 4px; color: inherit; font-weight: 500; text-underline-offset: 3px; }
 main > .network { flex-direction: row; flex-wrap: wrap; gap: 0; overflow: hidden; }
-.map { flex: 3 1 340px; padding: 18px 20px; }
-.legend { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--soft); }
-.plot { position: relative; height: 348px; margin-top: 8px; }
+.map { flex: 3 1 340px; padding: 18px 20px; display: flex; flex-direction: column; gap: 8px; container-type: inline-size; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; color: var(--soft); }
+.legend span { display: inline-flex; align-items: center; gap: 8px; }
+.line { fill: none; stroke: var(--field); vector-effect: non-scaling-stroke; }
+.line.direct { stroke: var(--direct); }
+.line.relayed { stroke: var(--relayed); stroke-dasharray: 7 5; }
+.line.other { opacity: 0.2; }
+/* A fixed height, so that nothing moves when a device is chosen */
+.plot { position: relative; height: 480px; }
+.plot.crowded { height: 560px; }
 .plot svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-.plot a, .hub { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; }
-.hub { left: 50%; top: 50%; padding: 9px 16px; border-radius: 8px; background: var(--primary); color: var(--on-primary); font-size: 14px; font-weight: 500; }
-.plot a {
-  min-height: 40px; padding: 0 12px; display: flex; align-items: center; gap: 8px;
-  border: 1px solid var(--edge); border-radius: 20px; background: var(--panel);
-  font-size: 13.5px; color: inherit; text-decoration: none;
+.node, .amount { position: absolute; transform: translate(-50%, -50%); }
+.amount { padding: 2px 6px; border-radius: 6px; background: var(--panel); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.node {
+  max-width: 156px; min-height: 58px; padding: 0 14px; display: flex; align-items: center; gap: 11px;
+  border: 1px solid var(--edge); border-radius: 12px; background: var(--panel); text-align: left;
 }
-.plot a:hover { background: var(--faint); }
-.network dl { flex: 1 1 240px; padding: 18px 20px; border-left: 1px solid var(--faint); background: var(--side); display: flex; flex-direction: column; gap: 16px; }
-dt, .network dd { font-size: 13px; color: var(--mute); }
-.network dd.value { font-size: 21px; font-weight: 500; line-height: 1.3; color: var(--ink); }
+.node:hover { background: var(--faint); }
+.node.off { border-style: dashed; color: var(--mute); }
+.node[aria-pressed="true"] { border-color: var(--ink); box-shadow: 0 0 0 2px var(--ink); }
+.texts, .texts > .name, .ip { display: block; }
+.texts > .name { font-weight: 600; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ip { font-size: 13px; line-height: 1.35; color: var(--mute); }
+.crowded .node { min-height: 40px; max-width: 120px; padding: 0 12px; gap: 8px; }
+.crowded .ip { display: none; }
+@container (max-width: 520px) {
+  .node { min-height: 44px; max-width: 108px; padding: 0 10px; gap: 7px; font-size: 14px; }
+  .ip, .amount { display: none; }
+}
+.details { flex: 1 1 260px; padding: 18px 20px; border-left: 1px solid var(--faint); background: var(--side); display: flex; flex-direction: column; gap: 16px; }
+.details dl { display: flex; flex-direction: column; gap: 16px; }
+.details small { display: block; }
+.details ul { padding: 0; list-style: none; font-size: 13px; color: var(--soft); }
+.details li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.details li > div > * { display: flex; }
+.details li strong { font-size: 15px; color: var(--ink); }
+.details .number-cell > * { justify-content: flex-end; }
+.details li > .mono { flex: 1 1 100%; font-size: 13px; overflow-wrap: anywhere; }
+dt, .details dd { font-size: 13px; color: var(--mute); }
+.details dd.value { font-size: 21px; font-weight: 500; line-height: 1.3; color: var(--ink); }
 
 /* Traffic */
 .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px; }
@@ -257,5 +282,5 @@ pre { margin-top: 8px; padding: 14px 16px; border-radius: 8px; background: var(-
   h1 { font-size: 28px; }
   th, td { padding-inline: 12px; }
   .traffic { padding: 14px; }
-  .network dl { border-left: 0; border-top: 1px solid var(--faint); }
+  .details { border-left: 0; border-top: 1px solid var(--faint); }
 }

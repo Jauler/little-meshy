@@ -101,6 +101,11 @@ adds it up by the hour (`store/traffic.rs`), and the web page shows it.
 - **Speeds are what was used, not what is possible**: the highest average over 10 s. Shorter
   would be wrong, as libtelio reads the counters only every `wireguard_poll_ms`. Rejected for
   now: testing the speed, which costs data and battery.
+- **The current speed is the average since the report before** (`links.rs`), so usually over
+  `poll_minutes`. The hub works it out, which needs nothing from the devices. Devices also
+  report right after a change, so it measures over at least 30 s. It isn't known until the
+  second report after the hub or the device started. Rejected: reporting more often for a
+  live number, which would wake phones.
 - **Both ends report the same traffic**, each as it saw it. For the whole network the page only
   adds up what was sent.
 - **The history is kept for 90 days.** Quiet hours take no space. 10 devices that never rest
@@ -134,6 +139,11 @@ text instead (`build.rs`), so Rust work doesn't need it.
   that other websites cause, but don't let those add a header unless we allow it.
 - It loads nothing from elsewhere, and the `Content-Security-Policy` enforces that. So no
   inline scripts or styles in the HTML.
+- **The map shows the path now, but data and top speeds of 24 hours.** So a grey line can be
+  thick. When the two ends disagree, the newer report counts for the path, and the higher
+  number for the data, as whoever says less has lost some. Numbers only appear for the
+  device that is chosen: on every line at once they covered each other from about 6 devices.
+  From 9 devices on they are only next to the map.
 - Colours are defined once, with `light-dark()`. Blue and orange are kept for direct and
   relayed paths. Both were checked together for colour blindness and contrast, on the panels
   of both colour schemes.
@@ -259,7 +269,10 @@ nginx and `meshyd` in containers:
 - The hub used 4 to 6 MB of memory. SQLite didn't change that (5 MB with 200 invites), but made
   the release binary 1.3 MB larger, 4.6 MB.
 - The web page in Chromium, by hand with a script: every button, both colour schemes, widths
-  of 390 and 1280 pixels, and the QR code with another reader. It has no automatic tests.
+  of 390 and 1280 pixels, and the QR code with another reader. The map with made-up answers
+  for 1, 2, 6 and 12 devices, in widths of 500, 1000 and 1280. It has no automatic tests.
+- The current speed with the nodes of the E2E tests: 4.24 MB each way within 35 s was shown as
+  121 kB/s by both ends, as it should.
 
 On a real server with TLS, by hand: two Linux nodes and the emulated phone joined and reached
 each other through the relay, and the web page asked for its password. This found that TLS

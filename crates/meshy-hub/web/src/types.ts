@@ -42,9 +42,17 @@ export type PeerLink = { key: string, link: Link,
 /**
  * Where packets go. Only known for direct links.
  */
-endpoint: string | null, };
+endpoint: string | null, 
+/**
+ * The average since an earlier report, per second
+ */
+speed: Bytes | null, };
 
-export type Links = { reported_at: number, peers: Array<PeerLink>, };
+export type Links = { reported_at: number, 
+/**
+ * Over how many seconds speeds were measured. `None` if they aren't known yet.
+ */
+measured_secs: number | null, peers: Array<PeerLink>, };
 
 export type MemberInfo = { name: string, ip: string, key: string, joined_at: number, 
 /**
@@ -63,6 +71,12 @@ links: Links | null, };
 export type Paths = { direct: Bytes, relayed: Bytes, };
 
 export type DeviceTraffic = { key: string, 
+/**
+ * The highest speed, per second
+ */
+peak: Bytes, direct: Bytes, relayed: Bytes, };
+
+export type PairTraffic = { member: string, key: string, 
 /**
  * The highest speed, per second
  */

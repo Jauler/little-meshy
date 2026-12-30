@@ -12,24 +12,29 @@ const RANGES = [
 const REFRESH_SECONDS = 60;
 
 /** The earlier answer stays until the next one is there, marked as outdated */
-function useHistory(hours: number, now: number, member?: string) {
-  const [state, setState] = useState<{ hours: number; history: History } | null>(null);
+export function useTraffic<T>(path: string, now: number) {
+  const [state, setState] = useState<{ path: string; answer: T } | null>(null);
   const [failure, setFailure] = useState("");
   const round = Math.floor(now / REFRESH_SECONDS);
   const latest = useRef(0);
   useEffect(() => {
     const mine = ++latest.current;
-    const whose = member === undefined ? "" : `&member=${urlKey(member)}`;
-    request<History>("GET", `traffic?hours=${hours}${whose}`).then(
-      (history) => {
+    request<T>("GET", path).then(
+      (answer) => {
         if (mine !== latest.current) return;
-        setState({ hours, history });
+        setState({ path, answer });
         setFailure("");
       },
       (error) => mine === latest.current && setFailure(message(error)),
     );
-  }, [hours, member, round]);
-  return { history: state?.history, stale: state?.hours !== hours, failure };
+  }, [path, round]);
+  return { answer: state?.answer, stale: state?.path !== path, failure };
+}
+
+function useHistory(hours: number, now: number, member?: string) {
+  const whose = member === undefined ? "" : `&member=${urlKey(member)}`;
+  const { answer, ...rest } = useTraffic<History>(`traffic?hours=${hours}${whose}`, now);
+  return { history: answer, ...rest };
 }
 
 type Split = { direct: number; relayed: number };
@@ -267,7 +272,7 @@ function Table({ rows, history, withPath }: { rows: Row[]; history: History; wit
   );
 }
 
-const LINKS: Record<Link, { name: string; swatch: string }> = {
+export const LINKS: Record<Link, { name: string; swatch: string }> = {
   direct: { name: "Direct", swatch: "direct" },
   relay: { name: "Relayed", swatch: "relayed" },
   idle: { name: "Idle", swatch: "" },
