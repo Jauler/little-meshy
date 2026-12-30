@@ -11,6 +11,7 @@ first when something looks familiar: the same cause often shows up in another pl
 | [idle-pairs-shown-as-relayed.md](idle-pairs-shown-as-relayed.md) | An E2E test waits in vain for quiet pairs to become idle, they stay "relay" |
 | [old-ping-answers.md](old-ping-answers.md) | No connection for over a minute right after a switch to a direct path |
 | [hub-without-web-page.md](hub-without-web-page.md) | The hub was deployed without its web page, though the build succeeded |
+| [nested-log-lines.md](nested-log-lines.md) | E2E tests fail one after another, "meshyd isn't running" |
 | [closed-stdout.md](closed-stdout.md) | libtelio panicked when nobody read its output |
 
 ## Adding one

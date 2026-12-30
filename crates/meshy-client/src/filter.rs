@@ -35,12 +35,19 @@ impl<S: Subscriber> Filter<S> for LogFilter {
         Filter::<S>::enabled(&*self.get(), event.metadata(), context)
     }
 
+    /// Never "always". Such lines skip the filters, which confuses tracing when making the text
+    /// of another line logs one of them. See doc/past_bugs/nested-log-lines.md
+    fn callsite_enabled(&self, data: &'static Metadata<'static>) -> Interest {
+        let interest = Filter::<S>::callsite_enabled(&*self.get(), data);
+        if interest.is_always() {
+            return Interest::sometimes();
+        }
+        interest
+    }
+
     // The rest only passes it on
     fn enabled(&self, data: &Metadata<'_>, context: &Context<'_, S>) -> bool {
         Filter::<S>::enabled(&*self.get(), data, context)
-    }
-    fn callsite_enabled(&self, data: &'static Metadata<'static>) -> Interest {
-        Filter::<S>::callsite_enabled(&*self.get(), data)
     }
     fn max_level_hint(&self) -> Option<LevelFilter> {
         Filter::<S>::max_level_hint(&*self.get())
@@ -127,6 +134,20 @@ mod tests {
         assert!(text.contains("news 5"), "{text}");
         let text = logged("debug");
         assert_eq!(text.lines().count(), 6, "{text}");
+    }
+
+    #[test]
+    fn a_line_for_all_logs_inside_of_one_for_some_is_not_lost() {
+        let filter = LogFilter::new(EnvFilter::new("info"));
+        let text = logged_by(&filter, || {
+            let nested = || {
+                info!("for all");
+                5
+            };
+            debug!("for some {}", nested());
+        });
+        assert!(text.contains("for all"), "{text}");
+        assert!(!text.contains("for some"), "{text}");
     }
 
     #[test]
