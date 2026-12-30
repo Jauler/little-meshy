@@ -10,9 +10,10 @@ use meshy_core::control::{Request, Response, Token};
 use meshy_core::engine::{self, Trigger};
 use meshy_core::manager::Service;
 use meshy_core::Cause;
-use meshy_services::{Echo, Logs};
+use meshy_services::{Clipboard, Echo, Logs};
 use meshy_telio::Telio;
 use meshyd::crash::Marker;
+use meshyd::desktop::Desktop;
 use meshyd::linux::Linux;
 use meshyd::settings::{Settings, SocketPath, StateFolder};
 use meshyd::socket::{self, Asker};
@@ -79,8 +80,11 @@ fn main() -> std::process::ExitCode {
 }
 
 /// What this machine can do for the others
-fn services(settings: &Settings) -> Vec<Arc<dyn Service>> {
-    let mut services: Vec<Arc<dyn Service>> = vec![Arc::new(Logs::new("/var/lib/meshy/collected"))];
+fn services(settings: &Settings, socket: &SocketPath) -> Vec<Arc<dyn Service>> {
+    let mut services: Vec<Arc<dyn Service>> = vec![
+        Arc::new(Logs::new("/var/lib/meshy/collected")),
+        Arc::new(Clipboard::new(Desktop::new(socket))),
+    ];
     if settings.test_services {
         services.push(Arc::new(Echo));
     }
@@ -115,7 +119,7 @@ async fn answer(session: &Session, asker: Asker, request: Request) -> Response {
 #[tokio::main]
 async fn run(args: Args, settings: Settings, reports: Reports) -> Result<(), Cause> {
     debug!(state = ?args.state, ?settings, "starting");
-    let socket_path = args.socket.socket;
+    let socket_path = args.socket.socket.clone();
     let listener = socket::listen(&socket_path)
         .map_err(|e| format!("can't listen on {}: {e}", socket_path.display()))?;
     let mut hangup = signal(SignalKind::hangup())?;
@@ -134,7 +138,7 @@ async fn run(args: Args, settings: Settings, reports: Reports) -> Result<(), Cau
     let (engine, inbox) = engine::queue();
     let handle = engine.clone();
     let telio = Telio::new(move || handle.wake(Trigger::LinksChanged), None)?;
-    let services = services(&settings);
+    let services = services(&settings, &args.socket);
     let handle = engine.clone();
     let linux = Linux::new(settings, move || handle.wake(Trigger::OsChanged))?;
     let mut running = tokio::spawn(engine::run(inbox, telio, linux));

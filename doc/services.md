@@ -8,7 +8,7 @@ systemd: the hub enables, the service manager on the device runs.
 |---|---|---|
 | Messages | `services.rs` in `meshy-core` | What a service says about itself, what should run, how it's doing |
 | Service manager | `manager.rs` in `meshy-core` | Starts, reloads, stops and restarts services, and answers who runs what |
-| Services | `meshy-services` | The trait `Service` for each one. So far [logs](reports.md), and `Echo` for tests |
+| Services | `meshy-services` | The trait `Service` for each one. So far [logs](reports.md), [clipboard](clipboard.md), and `Echo` for tests |
 | Hub | [hub.md](hub.md#services) | Stores what is enabled, and tells every device |
 
 **It assumes as little as possible about services** (decided by the project owner). Protocols,
@@ -26,6 +26,10 @@ ports, storage and processes are up to each one. The hub doesn't know any by nam
   interface, so somebody there only needs a route. `Manager::member` returns nothing for them,
   so close the connection. That's enough for TCP. With UDP the sender's address can be forged,
   so nothing may happen just because of one packet.
+- **A member is a whole device.** Every app on a phone has the phone's mesh address, and could
+  also listen on a port that a service had before. Where that matters, use `Manager::prove` and
+  `Manager::is_proven`: only little-meshy itself has the key for it. [clipboard](clipboard.md)
+  does that in both directions.
 - **No fixed ports,** as nobody can make sure that one is free on all devices. Let the system
   pick one, but try the one in `last_contact` first, which `listen` does. That saves the others
   from asking the hub.

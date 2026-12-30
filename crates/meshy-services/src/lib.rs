@@ -1,5 +1,6 @@
 //! What devices can do for each other. How to write one is in `doc/services.md`.
 
+pub mod clipboard;
 mod echo;
 pub mod logs;
 
@@ -9,6 +10,7 @@ use meshy_core::manager::Context;
 use tokio::net::TcpListener;
 use tracing::debug;
 
+pub use clipboard::Clipboard;
 pub use echo::Echo;
 pub use logs::Logs;
 

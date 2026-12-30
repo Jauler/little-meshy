@@ -170,7 +170,7 @@ Android and Windows are heavy, so run one at a time on a development machine.
 
 Done by hand on 2026-12-29: a OnePlus 5 with Android 10 and `meshyd` in a container on a
 laptop, in the same Wi-Fi. Direct connection after 2 s, ping both ways without loss, also
-after the relay was stopped.
+after the relay was stopped. The [clipboard](clipboard.md) was tried there on 2026-12-30.
 
 Still open:
 

@@ -93,6 +93,8 @@ mod tests {
         fn protect(&self, _: i32) -> bool {
             true
         }
+
+        fn show_copied(&self, _: String) {}
     }
 
     fn wanted(last: u8) -> OsState {
