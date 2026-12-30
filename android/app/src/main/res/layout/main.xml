@@ -81,7 +81,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:paddingVertical="8dp"
+            android:paddingTop="8dp"
             android:visibility="gone">
 
             <LinearLayout
@@ -175,6 +175,30 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="Join" />
+        </LinearLayout>
+
+        <!-- Always there, as joining can be the problem -->
+        <LinearLayout
+            android:id="@+id/report"
+            style="@style/Row"
+            android:layout_marginBottom="8dp">
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_marginEnd="20dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_report" />
+
+            <TextView
+                android:id="@+id/report_label"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:accessibilityLiveRegion="polite"
+                android:duplicateParentState="true"
+                android:text="Report a problem"
+                android:textColor="@color/row_text"
+                android:textSize="16sp" />
         </LinearLayout>
     </LinearLayout>
 </ScrollView>

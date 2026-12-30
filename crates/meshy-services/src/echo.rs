@@ -6,7 +6,6 @@
 //! - "crash": no answer, the service fails
 //! - anything else: the configured prefix, who asked, and the same text
 
-use std::net::SocketAddr;
 use std::time::Duration;
 
 use meshy_core::config::Node;
@@ -16,10 +15,12 @@ use meshy_core::Cause;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpStream;
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 use tracing::{debug, Instrument};
+
+use crate::listen;
 
 const NAME: ServiceName = ServiceName::fixed("echo");
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -119,19 +120,6 @@ async fn run(mut context: Context) -> Result<(), Cause> {
             },
         }
     }
-}
-
-/// On the same port as before if possible
-async fn listen(context: &Context) -> std::io::Result<TcpListener> {
-    let at = |port| TcpListener::bind(SocketAddr::from((context.address(), port)));
-    let last = context.last_contact().and_then(|c| c["port"].as_u64());
-    if let Some(port) = last.and_then(|p| u16::try_from(p).ok()) {
-        match at(port).await {
-            Ok(listener) => return Ok(listener),
-            Err(error) => debug!(port, %error, "can't use the port from before, taking another"),
-        }
-    }
-    at(0).await
 }
 
 enum Answer {

@@ -285,6 +285,25 @@ async fn repeated_changes_are_merged() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn others_can_follow_the_connections() {
+    let (handle, fake, task) = started(&[1, 2]).await;
+    let mut seen = handle.seen();
+    assert_eq!(*seen.borrow_and_update(), Seen::default());
+    fake.with(|w| w.links.relay_connected = true);
+    handle.wake(Trigger::LinksChanged);
+    settle().await;
+    assert!(seen.borrow_and_update().links.relay_connected);
+    ticks(3).await;
+    assert!(!seen.has_changed().unwrap(), "only changes are told");
+    handle.wake(Trigger::NetworkChanged);
+    settle().await;
+    assert_eq!(seen.borrow_and_update().moves, 1);
+    handle.stop();
+    task.await.unwrap();
+    assert!(seen.changed().await.is_err());
+}
+
+#[tokio::test(start_paused = true)]
 async fn failed_steps_are_retried_and_do_not_block_others() {
     let (handle, fake, _task) = spawn();
     fake.fail(&["mesh", "links"]);

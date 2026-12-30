@@ -23,6 +23,25 @@
         android:textColor="@color/mute"
         android:textSize="16sp" />
 
+    <EditText
+        android:id="@+id/text"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:background="@drawable/field"
+        android:gravity="top"
+        android:hint="What you saw, and when (optional)"
+        android:importantForAutofill="no"
+        android:inputType="textMultiLine|textCapSentences"
+        android:maxLength="1000"
+        android:maxLines="5"
+        android:minLines="3"
+        android:padding="16dp"
+        android:textColor="@color/ink"
+        android:textColorHint="@color/mute"
+        android:textSize="16sp"
+        android:visibility="gone" />
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

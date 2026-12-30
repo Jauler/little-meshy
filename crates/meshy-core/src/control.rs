@@ -31,6 +31,9 @@ pub enum Request {
     },
     /// Ask the hub now instead of waiting for the next time
     Refresh,
+    /// Send the logs of the last hours to the device that collects them, with what the person
+    /// who asks for it saw
+    Report(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,9 +42,20 @@ pub enum Response {
     Status(Status),
     /// How others see this device
     Joined(Node),
+    Reported(Reported),
     Done,
     /// The request was refused and nothing changed
     Error(String),
+}
+
+/// What became of a report
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Reported {
+    /// To the device with this name
+    Sent(String),
+    /// It's saved and will be sent later, for this reason
+    Waiting(String),
 }
 
 #[cfg(test)]

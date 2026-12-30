@@ -1,7 +1,7 @@
 # Architecture
 
 Status: Linux and Android nodes join a hub and reach each other's mesh IPs. They can run
-services, but there are no useful ones yet.
+[services](services.md). The first one collects [reports of problems](reports.md).
 
 ## Crates
 
@@ -10,7 +10,7 @@ services, but there are no useful ones yet.
 | `meshy-core` | Keys, settings, the engine, the service manager, asking the hub, what is said to the hub. Knows libtelio, the OS and services only as traits |
 | `meshy-services` | What devices can do for each other, see [services.md](services.md) |
 | `meshy-telio` | Implements core's `Transport` with libtelio. Only translates |
-| `meshy-client` | HTTP to the hub and the state folder, for `meshyd` and `meshy-android` |
+| `meshy-client` | HTTP to the hub, the state folder, and reports of problems, for `meshyd` and `meshy-android` |
 | `meshyd` | Linux layer, daemon `meshyd` and command line tool `meshy` |
 | `meshy-android` | What the Kotlin app in `android/` calls, through UniFFI |
 | `meshy-hub` | Runs on a public server, keeps the members and relays between them, see [hub.md](hub.md) |

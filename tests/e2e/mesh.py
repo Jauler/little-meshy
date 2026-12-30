@@ -139,19 +139,18 @@ log = \"debug\"
         for a, b in combinations(nodes, 2):
             self.put(f"members/{self.key(a)}/direct/{self.key(b)}", {"direct": mode})
 
-    def choose(self, node, enabled=True, rules={}, **config):
-        """What a node does with the echo service"""
-        self.put(f"members/{self.key(node)}/services/echo",
+    def choose(self, node, enabled=True, service="echo", rules={}, **config):
+        """What a node does with a service"""
+        self.put(f"members/{self.key(node)}/services/{service}",
                  {"enabled": enabled, "config": config, "rules": rules})
         node.refresh()
 
-    def service(self, node):
-        """What the web page shows about the echo service of a node, or None if it has none"""
-        services = self.member(node)["services"]
-        return next((s for s in services if s["name"] == "echo"), None)
+    def service(self, node, name="echo"):
+        """What the web page shows about a service of a node, or None if it has none"""
+        return next((s for s in self.member(node)["services"] if s["name"] == name), None)
 
-    def usage(self, node):
-        return (self.service(node) or {}).get("usage", {}).get("state")
+    def usage(self, node, name="echo"):
+        return (self.service(node, name) or {}).get("usage", {}).get("state")
 
     def applied(self, node):
         return self.member(node)["applied"]
@@ -217,7 +216,7 @@ class Node(Container):
     def echo_contacts(self):
         """Where the echo service runs, as this node knows it: name of the node and port"""
         providers = (self.status() or {}).get("providers", [])
-        return {p["member"]["name"]: p["contact"]["port"] for p in providers}
+        return {p["member"]["name"]: p["contact"]["port"] for p in providers if p["name"] == "echo"}
 
 
 class Phone(Node):
@@ -292,6 +291,9 @@ class Phone(Node):
             if node.get("resource-id") == f"{self.APP}:id/{name}":
                 return node
         return None
+
+    def shows(self, name, text):
+        wait_until(lambda: self.says(name, text), 40, f"the screen says {text}")
 
     def says(self, name, text):
         view = self.view(name)

@@ -19,10 +19,12 @@ import android.widget.Switch
 import android.widget.TextView
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import kotlin.concurrent.thread
 import lt.meshy.app.MeshPicture.Links
 import uniffi.meshy_android.Membership
 import uniffi.meshy_android.MeshException
 import uniffi.meshy_android.Overview
+import uniffi.meshy_android.Reported
 import uniffi.meshy_android.inviteUrl
 import uniffi.meshy_android.join
 import uniffi.meshy_android.leave
@@ -63,12 +65,14 @@ class MainActivity : Activity() {
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
+        startLogs(this)
         setContentView(R.layout.main)
         drawBehindBars()
         // A click and not a change, so that show() can set the switch
         power.setOnClickListener { if (power.isChecked) turnOn() else turnOff() }
         findViewById<View>(R.id.refresh).setOnClickListener { refreshSettings() }
         findViewById<View>(R.id.leave).setOnClickListener { confirmLeave() }
+        findViewById<View>(R.id.report).setOnClickListener { reportProblem() }
         joinButton.setOnClickListener { confirmJoin(invite.text.toString()) }
         invite.setOnEditorActionListener { _, _, _ -> confirmJoin(invite.text.toString()); true }
         // Not again when the screen was only rotated
@@ -213,6 +217,37 @@ class MainActivity : Activity() {
         updateIn(UPDATE_MS)
     }
 
+    private fun reportProblem() = openSheet(
+        "Report a problem",
+        "What went wrong? This sends the logs of the last two hours to the device in your " +
+            "network that collects them.",
+        "Send",
+        danger = false,
+        asksForText = true,
+    ) { text ->
+        val row = findViewById<View>(R.id.report)
+        val label = findViewById<TextView>(R.id.report_label)
+        row.isEnabled = false
+        label.text = "Sending the report…"
+        // Not on the worker, which would stop updating the screen
+        thread {
+            val result = runCatching { MeshVpnService.report(text) }
+            main.post {
+                row.isEnabled = true
+                label.text = "Report a problem"
+                if (!worker.isShutdown) tellReported(result)
+            }
+        }
+    }
+
+    private fun tellReported(result: Result<Reported>) = result.onSuccess {
+        when (it) {
+            is Reported.Sent -> tell("Report sent", "It's on ${it.to} now.")
+            is Reported.Waiting ->
+                tell("Report saved", "It will be sent later, because ${it.why}.")
+        }
+    }.onFailure { tell("Reporting failed", it.reason()) }
+
     /** From the camera, or from any website, so nothing happens without asking. */
     private fun openLink(intent: Intent) {
         val link = intent.data?.takeIf { intent.action == Intent.ACTION_VIEW } ?: return
@@ -288,7 +323,8 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun tell(title: String, message: String) = openSheet(title, message, "OK", false, null)
+    private fun tell(title: String, message: String) =
+        openSheet(title, message, "OK", danger = false, asksForText = false, confirmed = null)
 
     private fun ask(
         question: String,
@@ -296,7 +332,7 @@ class MainActivity : Activity() {
         action: String,
         danger: Boolean = false,
         confirmed: () -> Unit,
-    ) = openSheet(question, consequence, action, danger, confirmed)
+    ) = openSheet(question, consequence, action, danger, asksForText = false) { confirmed() }
 
     /** Without anything to confirm, there is nothing to cancel either. */
     private fun openSheet(
@@ -304,13 +340,16 @@ class MainActivity : Activity() {
         text: String,
         action: String,
         danger: Boolean,
-        confirmed: (() -> Unit)?,
+        asksForText: Boolean,
+        confirmed: ((String) -> Unit)?,
     ) {
         sheet?.dismiss()
         sheet = Dialog(this, R.style.Sheet).apply {
             setContentView(R.layout.sheet)
             findViewById<TextView>(R.id.question).text = title
             findViewById<TextView>(R.id.consequence).text = text
+            val answer = findViewById<EditText>(R.id.text)
+            answer.visibility = if (asksForText) View.VISIBLE else View.GONE
             findViewById<View>(R.id.cancel).apply {
                 visibility = if (confirmed == null) View.GONE else View.VISIBLE
                 setOnClickListener { dismiss() }
@@ -321,7 +360,7 @@ class MainActivity : Activity() {
                     backgroundTintList = ColorStateList.valueOf(getColor(R.color.danger))
                     setTextColor(getColor(R.color.on_color))
                 }
-                setOnClickListener { dismiss(); confirmed?.invoke() }
+                setOnClickListener { dismiss(); confirmed?.invoke(answer.text.toString()) }
             }
             window?.setLayout(MATCH_PARENT, WRAP_CONTENT)
             window?.setGravity(Gravity.BOTTOM)

@@ -2,24 +2,30 @@
 
 use std::io::{self, Write};
 
+use meshy_client::Reports;
 use tracing::Level;
 use tracing_subscriber::fmt::MakeWriter;
+use tracing_subscriber::prelude::*;
 use tracing_subscriber::EnvFilter;
 
 /// The system cuts longer messages off
 const MAX_MESSAGE: usize = 3900;
 
-pub fn start(filter: &str) {
+pub fn start(filter: &str, reports: &Reports) {
     let filter = EnvFilter::try_new(filter).unwrap_or_else(|_| EnvFilter::new("info"));
-    let log = tracing_subscriber::fmt()
-        .with_env_filter(filter)
+    let log = tracing_subscriber::fmt::layer()
         .with_ansi(false)
         // The system's log has both already
         .without_time()
         .with_level(false)
-        .with_writer(Logcat);
+        .with_writer(Logcat)
+        .with_filter(filter);
+    let history = reports.layer();
     // Fails if it was started before, which is fine
-    let _ = log.try_init();
+    let _ = tracing_subscriber::registry()
+        .with(log)
+        .with(history)
+        .try_init();
 }
 
 struct Logcat;

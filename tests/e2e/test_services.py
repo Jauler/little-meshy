@@ -19,7 +19,8 @@ def server(mesh, hub):
     for other in mesh:
         if (hub.service(other) or {}).get("enabled"):
             hub.choose(other, enabled=False)
-            wait_until(lambda: not other.status()["services"], 20, "it has stopped")
+            running = lambda: [s["name"] for s in other.status()["services"]]
+            wait_until(lambda: "echo" not in running(), 20, "it has stopped")
 
 
 def contact(node, server):

@@ -16,9 +16,10 @@ import uniffi.meshy_android.MeshException
 import uniffi.meshy_android.MeshNode
 import uniffi.meshy_android.Overview
 import uniffi.meshy_android.Platform
+import uniffi.meshy_android.Reported
 import uniffi.meshy_android.Status
 import uniffi.meshy_android.TunnelSettings
-import uniffi.meshy_android.startLogging
+import uniffi.meshy_android.keepReport
 
 /** Runs the node. Android keeps the service alive for as long as the tunnel is open. */
 class MeshVpnService : VpnService(), Platform {
@@ -32,7 +33,7 @@ class MeshVpnService : VpnService(), Platform {
 
     override fun onCreate() {
         super.onCreate()
-        startLogging(if (BuildConfig.DEBUG) DEBUG_LOG else RELEASE_LOG)
+        startLogs(this)
         rememberCurrentNetworks()
         val request = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
@@ -142,8 +143,6 @@ class MeshVpnService : VpnService(), Platform {
     companion object {
         private const val TAG = "meshy"
         private const val ACTION_STOP = "lt.meshy.app.STOP"
-        private const val RELEASE_LOG = "info,telio=warn,neptun=warn"
-        private const val DEBUG_LOG = "debug,neptun=info"
 
         @Volatile
         private var current: MeshVpnService? = null
@@ -163,6 +162,9 @@ class MeshVpnService : VpnService(), Platform {
 
         /** For the screen. Blocks as well. */
         fun overview(): Overview? = current?.node?.overview()
+
+        /** Sends the logs of the last hours, or keeps them until the next start. Blocks long. */
+        fun report(text: String): Reported = current?.node?.report(text) ?: keepReport(text)
 
         /** Makes a running node ask the hub for changes. */
         fun start(context: Context) {

@@ -5,18 +5,21 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::Parser;
-use meshy_client::{Session, State};
+use meshy_client::{log_panics, Reports, Session, State};
 use meshy_core::control::{Request, Response, Token};
 use meshy_core::engine::{self, Trigger};
 use meshy_core::manager::Service;
 use meshy_core::Cause;
-use meshy_services::Echo;
+use meshy_services::{Echo, Logs};
 use meshy_telio::Telio;
+use meshyd::crash::Marker;
 use meshyd::linux::Linux;
 use meshyd::settings::{Settings, SocketPath, StateFolder};
 use meshyd::socket::{self, Asker};
+use meshyd::system;
 use tokio::signal::unix::{signal, SignalKind};
 use tracing::{debug, error, info};
+use tracing_subscriber::prelude::*;
 use tracing_subscriber::EnvFilter;
 
 /// The little-meshy daemon. Runs in the foreground and logs to stderr.
@@ -53,14 +56,20 @@ fn main() -> std::process::ExitCode {
             return 1.into();
         }
     };
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        // Without a terminal, colors only get in the way of searching
+    let logs = args.state.state.join("logs");
+    let reports = Reports::new(logs, system::describe);
+    let log = tracing_subscriber::fmt::layer()
         .with_ansi(std::io::stderr().is_terminal())
         .with_writer(std::io::stderr)
+        .with_filter(filter);
+    let history = reports.layer();
+    tracing_subscriber::registry()
+        .with(log)
+        .with(history)
         .init();
+    log_panics();
 
-    match run(args, settings) {
+    match run(args, settings, reports) {
         Ok(()) => 0.into(),
         Err(e) => {
             error!("{e}");
@@ -71,7 +80,7 @@ fn main() -> std::process::ExitCode {
 
 /// What this machine can do for the others
 fn services(settings: &Settings) -> Vec<Arc<dyn Service>> {
-    let mut services: Vec<Arc<dyn Service>> = vec![];
+    let mut services: Vec<Arc<dyn Service>> = vec![Arc::new(Logs::new("/var/lib/meshy/collected"))];
     if settings.test_services {
         services.push(Arc::new(Echo));
     }
@@ -89,6 +98,8 @@ async fn answer(session: &Session, asker: Asker, request: Request) -> Response {
             session.refresh();
             Ok(Response::Done)
         }
+        // Anyone who may see the status may also say that it's bad
+        Request::Report(text) => session.report(text).await.map(Response::Reported),
         Request::Status => match session.status().await {
             Ok(Some(status)) => Ok(Response::Status(status)),
             Ok(None) => Err(session.problem().await.into()),
@@ -102,7 +113,7 @@ async fn answer(session: &Session, asker: Asker, request: Request) -> Response {
 }
 
 #[tokio::main]
-async fn run(args: Args, settings: Settings) -> Result<(), Cause> {
+async fn run(args: Args, settings: Settings, reports: Reports) -> Result<(), Cause> {
     debug!(state = ?args.state, ?settings, "starting");
     let socket_path = args.socket.socket;
     let listener = socket::listen(&socket_path)
@@ -110,6 +121,15 @@ async fn run(args: Args, settings: Settings) -> Result<(), Cause> {
     let mut hangup = signal(SignalKind::hangup())?;
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
+
+    // Not before it's sure that no other daemon runs, which would look like a crash
+    let marker = args.state.state.join("logs/running");
+    let (marker, crash) = Marker::set(marker);
+    if let Some(how) = crash {
+        // It compresses the logs, and the start shouldn't wait for that
+        let reports = reports.clone();
+        tokio::task::spawn_blocking(move || reports.crashed(how));
+    }
 
     let (engine, inbox) = engine::queue();
     let handle = engine.clone();
@@ -120,8 +140,15 @@ async fn run(args: Args, settings: Settings) -> Result<(), Cause> {
     let mut running = tokio::spawn(engine::run(inbox, telio, linux));
 
     // A state that can't be read is fatal, instead of looking like there is none
-    let session =
-        Arc::new(Session::new(engine.clone(), State::new(args.state.state), services).await?);
+    let session = Arc::new(
+        Session::new(
+            engine.clone(),
+            State::new(args.state.state),
+            services,
+            reports,
+        )
+        .await?,
+    );
     let for_server = session.clone();
     let server = tokio::spawn(socket::serve(listener, move |asker, request| {
         let session = for_server.clone();
@@ -152,6 +179,11 @@ async fn run(args: Args, settings: Settings) -> Result<(), Cause> {
     }
     if let Err(error) = std::fs::remove_file(&socket_path) {
         debug!(%error, "can't remove the socket");
+    }
+    if result.is_ok() {
+        if let Err(error) = marker.clear() {
+            debug!(%error, "the next start will take this for a crash");
+        }
     }
     result
 }

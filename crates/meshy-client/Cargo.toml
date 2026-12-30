@@ -7,23 +7,26 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+flate2 = "1"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 meshy-core.workspace = true
+meshy-services.workspace = true
 # The same as in libtelio, so there is only one TLS implementation in the binary
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
 tokio-rustls = { version = "0.26", default-features = false }
 tracing.workspace = true
+tracing-subscriber.workspace = true
 webpki-roots = "1.0"
 
 [dev-dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
-tokio = { workspace = true, features = ["io-util", "macros"] }
+tokio = { workspace = true, features = ["io-util", "macros", "test-util"] }
 
 [lints]
 workspace = true

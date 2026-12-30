@@ -13,6 +13,7 @@ pub mod keys;
 pub mod manager;
 pub mod member;
 pub mod os;
+pub mod reports;
 pub mod services;
 pub mod settings;
 pub mod status;

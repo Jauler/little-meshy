@@ -8,7 +8,7 @@ systemd: the hub enables, the service manager on the device runs.
 |---|---|---|
 | Messages | `services.rs` in `meshy-core` | What a service says about itself, what should run, how it's doing |
 | Service manager | `manager.rs` in `meshy-core` | Starts, reloads, stops and restarts services, and answers who runs what |
-| Services | `meshy-services` | The trait `Service` for each one |
+| Services | `meshy-services` | The trait `Service` for each one. So far [logs](reports.md), and `Echo` for tests |
 | Hub | [hub.md](hub.md#services) | Stores what is enabled, and tells every device |
 
 **It assumes as little as possible about services** (decided by the project owner). Protocols,
@@ -27,7 +27,8 @@ ports, storage and processes are up to each one. The hub doesn't know any by nam
   so close the connection. That's enough for TCP. With UDP the sender's address can be forged,
   so nothing may happen just because of one packet.
 - **No fixed ports,** as nobody can make sure that one is free on all devices. Let the system
-  pick one, but try the one in `last_contact` first. That saves the others from asking the hub.
+  pick one, but try the one in `last_contact` first, which `listen` does. That saves the others
+  from asking the hub.
 - **`contact` is for all members,** so it can't hold secrets. It must not change often, because
   every device loads the network again then. The status text may, it only goes to the hub.
 - **What differs per platform goes into the constructor,** such as a default folder. `meshyd`

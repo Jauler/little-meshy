@@ -6,10 +6,12 @@
 mod log;
 mod os;
 
-use std::sync::{Arc, Mutex};
+use std::path::Path;
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use meshy_client::{Session, State, NOT_JOINED};
+use meshy_client::{log_panics, Reports, Session, State, NOT_JOINED};
+use meshy_core::control;
 use meshy_core::engine::{self, Handle, Trigger};
 use meshy_core::hub::Invite;
 use meshy_core::manager::Service;
@@ -154,10 +156,60 @@ pub struct Member {
     pub ip: String,
 }
 
-/// Writes our log to the system's. Only the first call counts.
+static REPORTS: OnceLock<Reports> = OnceLock::new();
+
+/// Writes our log to the system's, and keeps the last hours for reports. Only the first call
+/// counts, and it has to be before anything else. `crash` is how the app ended the last time,
+/// if that was a crash. `device` is for people who read a report.
 #[uniffi::export]
-pub fn start_logging(filter: String) {
-    log::start(&filter);
+pub fn start_logging(filter: String, folder: String, device: String, crash: Option<String>) {
+    let mut is_first = false;
+    let reports = REPORTS.get_or_init(|| {
+        is_first = true;
+        let device = move || serde_json::json!({"device": device});
+        Reports::new(Path::new(&folder).join("logs"), device)
+    });
+    if !is_first {
+        return;
+    }
+    log::start(&filter, reports);
+    log_panics();
+    if let Some(how) = crash {
+        // Takes a moment, and this is the main thread
+        std::thread::spawn(move || reports.crashed(how));
+    }
+}
+
+fn reports() -> Result<Reports, MeshError> {
+    let reports = REPORTS.get().cloned();
+    reports.ok_or_else(|| MeshError::new("the log wasn't started"))
+}
+
+/// What became of a report
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum Reported {
+    /// To the device with this name
+    Sent { to: String },
+    /// It's saved and will be sent later
+    Waiting { why: String },
+}
+
+impl From<control::Reported> for Reported {
+    fn from(reported: control::Reported) -> Self {
+        match reported {
+            control::Reported::Sent(to) => Self::Sent { to },
+            control::Reported::Waiting(why) => Self::Waiting { why },
+        }
+    }
+}
+
+/// Reports a problem while no node is running. The next one sends it.
+#[uniffi::export]
+pub fn keep_report(text: String) -> Result<Reported, MeshError> {
+    reports()?.keep(text).map_err(MeshError::new)?;
+    Ok(Reported::Waiting {
+        why: "this phone isn't connected".into(),
+    })
 }
 
 /// Where an invite leads, to ask the user before joining. Any website can link to one.
@@ -248,7 +300,7 @@ impl Protector for ProtectWith {
 #[derive(uniffi::Object)]
 pub struct MeshNode {
     engine: Handle,
-    session: Session,
+    session: Arc<Session>,
     /// Taken when stopping
     running: Mutex<Option<(Runtime, JoinHandle<()>)>>,
 }
@@ -271,10 +323,10 @@ impl MeshNode {
         )
         .map_err(MeshError::new)?;
         let task = runtime.spawn(engine::run(inbox, telio, Android::new(platform)));
-        let session = runtime.block_on(Session::new(engine.clone(), state, services()));
+        let session = runtime.block_on(Session::new(engine.clone(), state, services(), reports()?));
         Ok(Arc::new(Self {
             engine,
-            session: session.map_err(MeshError::new)?,
+            session: Arc::new(session.map_err(MeshError::new)?),
             running: Mutex::new(Some((runtime, task))),
         }))
     }
@@ -282,6 +334,24 @@ impl MeshNode {
     /// Asks the hub for changes now
     pub fn refresh(&self) {
         self.session.refresh();
+    }
+
+    /// Reports a problem that the user noticed. Blocks until it's sent, or for half a minute.
+    pub fn report(&self, text: String) -> Result<Reported, MeshError> {
+        let (tell, told) = mpsc::channel();
+        {
+            let running = self.running.lock().map_err(MeshError::new)?;
+            let (runtime, _) = running.as_ref().ok_or(MeshError::new("already stopped"))?;
+            let session = self.session.clone();
+            runtime.spawn(async move { tell.send(session.report(text).await) });
+        }
+        // Not inside of the lock, so that the node can be stopped in the meantime
+        match told.recv() {
+            Ok(reported) => reported.map(Reported::from).map_err(MeshError::new),
+            Err(_) => Ok(Reported::Waiting {
+                why: "it was turned off".into(),
+            }),
+        }
     }
 
     /// Call this when the device moved to another network, because libtelio can't see it

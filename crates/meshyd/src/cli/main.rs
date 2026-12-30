@@ -4,7 +4,7 @@ use std::io::IsTerminal;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use meshy_core::control::{Request, Response, Token};
+use meshy_core::control::{Reported, Request, Response, Token};
 use meshy_core::services::ServiceState;
 use meshy_core::status::{Link, Status};
 use meshy_core::Cause;
@@ -38,6 +38,13 @@ enum Command {
     },
     /// Ask the hub for changes now instead of within the next minutes
     Refresh {
+        #[command(flatten)]
+        socket: SocketPath,
+    },
+    /// Report a problem: sends the logs of the last two hours to the device that collects them
+    Report {
+        /// What went wrong. It helps to find the right place in the logs.
+        text: Vec<String>,
         #[command(flatten)]
         socket: SocketPath,
     },
@@ -81,6 +88,16 @@ fn run(command: Command) -> Result<(), Cause> {
         }
         Command::Leave { force, socket } => done(ask(&socket, &Request::Leave { force })?),
         Command::Refresh { socket } => done(ask(&socket, &Request::Refresh)?),
+        Command::Report { text, socket } => {
+            match ask(&socket, &Request::Report(text.join(" ")))? {
+                Response::Reported(Reported::Sent(to)) => println!("the report was sent to {to}"),
+                Response::Reported(Reported::Waiting(why)) => {
+                    println!("the report is saved and will be sent later: {why}");
+                }
+                other => return Err(unexpected(other)),
+            }
+            Ok(())
+        }
         Command::Status { json, socket } => match ask(&socket, &Request::Status)? {
             Response::Status(status) if json => {
                 println!("{}", serde_json::to_string_pretty(&status)?);

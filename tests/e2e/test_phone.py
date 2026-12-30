@@ -127,3 +127,25 @@ def test_the_phone_runs_and_uses_a_service(phone, mesh, hub):
     port = node.echo_contacts()[node.name]
     assert phone.ask(node.ip, port, "hi") == f"echo {phone.name}: hi"
     hub.choose(node, enabled=False)
+
+
+def test_a_problem_can_be_reported_on_the_phone(phone, mesh, hub):
+    collector = mesh[2]
+    hub.choose(collector, service="logs")
+    wait_until(lambda: hub.usage(collector, "logs") == "running", 20, "the collector runs")
+    phone.refresh()
+    phone.open_screen()
+    phone.tap("report")
+    phone.shows("question", "Report a problem")
+    phone.tap("text")
+    phone.run("input text slow")
+    # The keyboard may cover the button
+    phone.run("input keyevent KEYCODE_BACK")
+    phone.tap("confirm")
+    phone.shows("question", "Report sent")
+    name = collector.run("ls /var/lib/meshy/collected | grep _phone").stdout.split()[-1]
+    text = collector.run(f"zcat /var/lib/meshy/collected/{name}").stdout
+    assert '"text": "slow"' in text and "Android 11" in text
+    assert "DEBUG telio" in text and "SecretKey([" not in text
+    phone.tap("confirm")
+    hub.choose(collector, enabled=False, service="logs")

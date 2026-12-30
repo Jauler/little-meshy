@@ -52,6 +52,10 @@ incremental = false
 [profile.dev.package."*"]
 debug = false
 
+# Compressing logs would take many seconds otherwise
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
 # Patches only apply from the workspace root, so libtelio's has to be repeated here
 [patch.crates-io]
 pnet_packet = { git = "https://github.com/NordSecurity/libpnet.git", tag = "v0.36.0" }

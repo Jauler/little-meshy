@@ -24,6 +24,7 @@ meshy-core.workspace = true
 meshy-services.workspace = true
 meshy-telio.workspace = true
 ipnet = "2.12"
+serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
 tracing.workspace = true

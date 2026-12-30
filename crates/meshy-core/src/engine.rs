@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{interval_at, Instant, MissedTickBehavior};
 use tracing::{debug, debug_span, info, trace, warn, Instrument};
 
@@ -52,18 +52,28 @@ enum Event {
     Stop,
 }
 
+/// What the engine tells about connections whenever they change
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Seen {
+    pub links: Links,
+    /// How often the device has moved to another network
+    pub moves: u64,
+}
+
 /// Sends events to the engine. Cheap to clone.
 #[derive(Clone)]
 pub struct Handle {
     events: mpsc::UnboundedSender<Event>,
     /// Triggers that are queued already, one bit each
     queued: Arc<AtomicU8>,
+    seen: watch::Receiver<Seen>,
 }
 
 /// The engine's end of the queue
 pub struct Inbox {
     events: mpsc::UnboundedReceiver<Event>,
     queued: Arc<AtomicU8>,
+    seen: watch::Sender<Seen>,
 }
 
 /// The queue exists before the engine, because the layers around core need a [`Handle`]
@@ -71,13 +81,16 @@ pub struct Inbox {
 pub fn queue() -> (Handle, Inbox) {
     let (sender, receiver) = mpsc::unbounded_channel();
     let queued = Arc::new(AtomicU8::new(0));
+    let (seen_sender, seen) = watch::channel(Seen::default());
     let handle = Handle {
         events: sender,
         queued: queued.clone(),
+        seen,
     };
     let inbox = Inbox {
         events: receiver,
         queued,
+        seen: seen_sender,
     };
     (handle, inbox)
 }
@@ -125,6 +138,11 @@ impl Handle {
         let (reply, answer) = oneshot::channel();
         self.send(Event::Traffic(reply))?;
         answer.await.map_err(|_| Stopped)
+    }
+
+    /// Follows the connections. It ends with the engine.
+    pub fn seen(&self) -> watch::Receiver<Seen> {
+        self.seen.clone()
     }
 
     /// Reports a change. Never blocks, so it can be called from any thread. Changes of
@@ -191,6 +209,7 @@ struct Engine<T, O> {
     problems: Vec<String>,
     /// Outlives the transport, whose counters start over with it
     meter: Meter,
+    seen: watch::Sender<Seen>,
 }
 
 /// Runs until [`Handle::stop`]
@@ -208,6 +227,7 @@ where
         refused: None,
         problems: vec![],
         meter: Meter::default(),
+        seen: inbox.seen,
     };
     let mut tick = interval_at(Instant::now() + TICK, TICK);
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -236,6 +256,9 @@ where
             Event::Wake(trigger) => {
                 // Cleared first, so a change during the run causes another one
                 inbox.queued.fetch_and(!bit(trigger), Ordering::AcqRel);
+                if trigger == Trigger::NetworkChanged {
+                    engine.seen.send_modify(|seen| seen.moves += 1);
+                }
                 engine.consolidate(trigger).await;
             }
             Event::Status(reply) => {
@@ -521,6 +544,7 @@ where
                 info!(peer = %peer.name, %link, ?endpoint, "connection changed");
             }
         }
+        self.seen.send_modify(|seen| seen.links = links.clone());
         running.links = links;
         Ok(())
     }

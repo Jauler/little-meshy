@@ -1,8 +1,29 @@
 //! What devices can do for each other. How to write one is in `doc/services.md`.
 
 mod echo;
+pub mod logs;
+
+use std::net::SocketAddr;
+
+use meshy_core::manager::Context;
+use tokio::net::TcpListener;
+use tracing::debug;
 
 pub use echo::Echo;
+pub use logs::Logs;
+
+/// On the same port as before if possible
+async fn listen(context: &Context) -> std::io::Result<TcpListener> {
+    let at = |port| TcpListener::bind(SocketAddr::from((context.address(), port)));
+    let last = context.last_contact().and_then(|c| c["port"].as_u64());
+    if let Some(port) = last.and_then(|p| u16::try_from(p).ok()) {
+        match at(port).await {
+            Ok(listener) => return Ok(listener),
+            Err(error) => debug!(port, %error, "can't use the port from before, taking another"),
+        }
+    }
+    at(0).await
+}
 
 #[cfg(test)]
 mod tests {

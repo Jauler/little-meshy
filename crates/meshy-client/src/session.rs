@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use meshy_core::config::Node;
+use meshy_core::control::Reported;
 use meshy_core::engine::{Handle, Stopped};
 use meshy_core::hub::{Invite, Membership};
 use meshy_core::keys::SecretKey;
@@ -15,6 +16,7 @@ use tokio::task::JoinHandle;
 use tracing::{debug, info};
 
 use crate::http::{self, HttpHub};
+use crate::reports::Reports;
 use crate::state::State;
 
 /// Joins with the text of an invite. Doesn't connect to the others yet.
@@ -51,6 +53,9 @@ pub struct Session {
     state: State,
     contact: Contact,
     services: Manager,
+    reports: Reports,
+    /// Runs until it's stopped
+    reporter: JoinHandle<()>,
     /// Runs the services, until it's stopped
     runner: Mutex<Option<JoinHandle<()>>>,
     /// Runs while this device is a member
@@ -64,14 +69,18 @@ impl Session {
         engine: Handle,
         state: State,
         services: Vec<Arc<dyn Service>>,
+        reports: Reports,
     ) -> Result<Self, Cause> {
         let contact = Contact::default();
         let (services, runner) = manager::new(services, contact.clone());
+        let reporter = tokio::spawn(reports.clone().run(engine.clone(), services.clone()));
         let session = Self {
             engine,
             state,
             contact,
             services,
+            reports,
+            reporter,
             runner: Mutex::new(Some(tokio::spawn(runner.run()))),
             task: Mutex::default(),
         };
@@ -127,10 +136,18 @@ impl Session {
             // It could still start something
             let _ = task.await;
         }
+        // What isn't sent yet waits for the next start
+        self.reporter.abort();
         self.services.stop();
         if let Some(runner) = self.runner.lock().await.take() {
             let _ = runner.await;
         }
+    }
+
+    /// Reports a problem that somebody noticed
+    pub async fn report(&self, text: String) -> Result<Reported, Cause> {
+        let status = self.status().await.ok().flatten();
+        self.reports.ask(text, status).await
     }
 
     pub fn refresh(&self) {

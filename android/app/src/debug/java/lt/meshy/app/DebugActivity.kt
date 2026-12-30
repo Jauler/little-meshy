@@ -16,6 +16,7 @@ import uniffi.meshy_android.join
 class DebugActivity : Activity() {
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
+        startLogs(this)
         when (val what = intent.getStringExtra("do")) {
             "on" -> {
                 // Also switches the VPN to this app when there is consent

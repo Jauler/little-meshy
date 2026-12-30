@@ -11,6 +11,7 @@ same change if it stops being true.
 | [membership.md](membership.md) | How nodes join and learn about each other, Nord's API, permissions |
 | [hub.md](hub.md) | `meshy-hub`: its API, joining, the relay, and nginx in front of it |
 | [services.md](services.md) | Things devices do for each other: writing or using a service, the service manager |
+| [reports.md](reports.md) | Reports of problems: what causes one, the debug history, the log collector |
 | [lan-routing.md](lan-routing.md) | Access to LANs behind nodes, routes, exit nodes |
 | [battery.md](battery.md) | Keepalives, relay settings, or anything that sends packets while idle |
 | [stun.md](stun.md) | Direct connections through NAT, and the server they need |
