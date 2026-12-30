@@ -9,10 +9,12 @@ mod talk;
 
 use std::collections::HashMap;
 use std::fmt;
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use futures::future::{join_all, BoxFuture, FutureExt};
+use futures::future::{BoxFuture, FutureExt};
+use futures::stream::{FuturesUnordered, StreamExt};
 use meshy_core::config::Node;
 use meshy_core::hub::Proof;
 use meshy_core::keys::PublicKey;
@@ -23,6 +25,7 @@ use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
+use tokio::time::timeout;
 use tracing::{debug, info, Instrument};
 
 use crate::listen;
@@ -32,6 +35,9 @@ pub const NAME: ServiceName = ServiceName::fixed("clipboard");
 
 /// In bytes. Android 11 refuses 1 MiB, with everything around the text.
 pub const MAX_TEXT: usize = 1_000_000;
+
+/// How long to wait for more devices after the first one
+const EXTRA: Duration = Duration::from_secs(2);
 
 /// What was copied. Its text never gets into logs.
 #[derive(Clone, PartialEq, Eq)]
@@ -78,7 +84,7 @@ pub trait Place: Send + Sync + 'static {
 }
 
 enum Order {
-    Share(String, oneshot::Sender<Result<Vec<Delivery>, String>>),
+    Share(String, oneshot::Sender<Vec<Delivery>>),
     Ask(oneshot::Sender<Option<Copied>>),
 }
 
@@ -91,16 +97,27 @@ pub struct Desk {
     receives: bool,
 }
 
+fn check(text: &str) -> Result<(), String> {
+    if text.is_empty() {
+        return Err("there is nothing in it".into());
+    }
+    if text.len() > MAX_TEXT {
+        return Err(format!("it's longer than {} KB", MAX_TEXT / 1000));
+    }
+    Ok(())
+}
+
 const STOPPED: &str = "sharing the clipboard was just turned off";
 
 impl Desk {
-    /// Sends a copy to all others that want it, and waits until they have it or it failed
+    /// Sends a copy to all others that want it, and returns once that's clear for most of them
     pub async fn share(&self, text: String) -> Result<Vec<Delivery>, Cause> {
+        check(&text)?;
         let (tell, told) = oneshot::channel();
         self.orders
             .send(Order::Share(text, tell))
             .map_err(|_| STOPPED)?;
-        Ok(told.await.map_err(|_| STOPPED)??)
+        Ok(told.await.map_err(|_| STOPPED)?)
     }
 
     /// Asks the others, and returns the newest copy of all, also if it's from this device
@@ -232,26 +249,22 @@ impl Shared {
         others.collect()
     }
 
-    fn copied(&self, text: String) -> Result<(), String> {
-        if text.is_empty() {
-            return Err("there is nothing in it".into());
-        }
-        if text.len() > MAX_TEXT {
-            return Err(format!("it's longer than {} KB", MAX_TEXT / 1000));
-        }
+    /// Something from this device
+    fn copied(&self, text: String) {
         self.board.put(Copied {
             text: text.into(),
             at: SystemTime::now(),
             from: self.own.clone(),
         });
-        Ok(())
     }
 
-    /// Brings the newest copy to all that want it
-    async fn share(self) -> Vec<Delivery> {
+    /// Brings the newest copy to all that want it. Tells soon how that went, and then goes on
+    /// with those that take longer.
+    async fn share(self, tell: oneshot::Sender<Vec<Delivery>>) {
         let others = self.others(|c| c.receive);
         debug!(count = others.len(), "sending it to the others");
-        let all = others.into_iter().map(|provider| async {
+        let mut late: Vec<_> = others.iter().map(|p| p.member.name.clone()).collect();
+        let running = others.into_iter().map(|provider| async {
             let to = provider.member.name.clone();
             let result = self.deliver(provider).await;
             if let Err(error) = &result {
@@ -262,7 +275,22 @@ impl Shared {
                 problem: result.err().map(|e| e.to_string()),
             }
         });
-        join_all(all).await
+        let mut running: FuturesUnordered<_> = running.collect();
+        let mut done = vec![];
+        collect(&mut running, |delivery: Delivery| {
+            let has_arrived = delivery.problem.is_none();
+            late.retain(|name| *name != delivery.to);
+            done.push(delivery);
+            has_arrived
+        })
+        .await;
+        done.extend(late.into_iter().map(|to| Delivery {
+            to,
+            problem: Some("it hasn't answered yet, still trying".into()),
+        }));
+        // Whoever asked may be gone
+        drop(tell.send(done));
+        while running.next().await.is_some() {}
     }
 
     async fn deliver(&self, provider: Provider) -> Result<(), Cause> {
@@ -285,24 +313,38 @@ impl Shared {
         Ok(())
     }
 
-    /// Asks everyone at once for what they have
+    /// Asks everyone at once for what they have, and returns the newest of all
     async fn ask(self) -> Option<Copied> {
         let others = self.others(|c| c.ask);
         debug!(
             count = others.len(),
             "asking the others for the newest copy"
         );
-        let all = others.into_iter().map(|provider| async {
-            let from = provider.member.name.clone();
-            let answer = async { self.connect(provider).await?.get().await };
+        let running = others.iter().map(|provider| self.ask_one(provider));
+        let mut running: FuturesUnordered<_> = running.collect();
+        collect(&mut running, |has_answered| has_answered).await;
+        self.board.newest()
+    }
+
+    /// Whether it has answered
+    async fn ask_one(&self, provider: &Provider) -> bool {
+        let from = &provider.member.name;
+        // A phone that has just woken up can need 20 s to notice that its connection to the relay
+        // is dead, so the first try may be lost
+        for _ in 0..2 {
+            let answer = async { self.connect(provider.clone()).await?.get().await };
             match answer.await {
-                Ok(Some(copied)) => self.board.compare(copied),
-                Ok(None) => debug!(from, "it has nothing"),
+                Ok(copied) => {
+                    debug!(from, ?copied, "it has answered");
+                    if let Some(copied) = copied {
+                        self.board.compare(copied);
+                    }
+                    return true;
+                }
                 Err(error) => debug!(from, %error, "can't ask it"),
             }
-        });
-        join_all(all).await;
-        self.board.newest()
+        }
+        false
     }
 
     /// If it has moved, only the hub knows where
@@ -324,6 +366,27 @@ impl Shared {
             Some((provider, port)) => Connection::open(self, &provider, port).await,
             None => Err(error),
         }
+    }
+}
+
+/// Handles results until all are there. Once `is_good` was true for one, only for a bit longer, as
+/// somebody is waiting and the others may be off.
+async fn collect<F: Future>(
+    running: &mut FuturesUnordered<F>,
+    mut is_good: impl FnMut(F::Output) -> bool,
+) {
+    while let Some(result) = running.next().await {
+        if is_good(result) {
+            break;
+        }
+    }
+    let rest = async {
+        while let Some(result) = running.next().await {
+            is_good(result);
+        }
+    };
+    if timeout(EXTRA, rest).await.is_err() {
+        debug!("not waiting for the others");
     }
 }
 
@@ -423,15 +486,9 @@ async fn run(place: Arc<dyn Place>, mut context: Context) -> Result<(), Cause> {
             Some(order) = ordered.recv() => {
                 let shared = shared.clone();
                 match order {
-                    Order::Share(text, tell) => match shared.copied(text) {
-                        Ok(()) => {
-                            let task = async { drop(tell.send(Ok(shared.share().await))) };
-                            tasks.spawn(task.in_current_span());
-                        }
-                        Err(problem) => {
-                            debug!(problem, "not sharing a copy");
-                            drop(tell.send(Err(problem)));
-                        }
+                    Order::Share(text, tell) => {
+                        shared.copied(text);
+                        tasks.spawn(shared.share(tell).in_current_span());
                     }
                     Order::Ask(tell) => {
                         let task = async { drop(tell.send(shared.ask().await)) };

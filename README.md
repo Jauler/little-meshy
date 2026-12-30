@@ -19,6 +19,8 @@ Releases have an Android app and Debian packages for amd64, arm64 and armhf, `me
     meshy join       # asks for the code of the invite
     meshy status     # who is connected, and how
 
+With "Shared clipboard" turned on for some devices there, what is copied on one can be pasted on the others. On sway or KDE, start `meshy clipboard` with the desktop, for example with `exec meshy clipboard` in sway's config. `meshy copy` and `meshy paste` do it by hand, also without a desktop.
+
 On Android, scan the QR code of the invite with the camera, or paste its code in the app.
 
 Everything else is set at the hub. Devices ask it for changes every 5 minutes, or at once

@@ -1,7 +1,8 @@
 # Architecture
 
 Status: Linux and Android nodes join a hub and reach each other's mesh IPs. They can run
-[services](services.md). The first one collects [reports of problems](reports.md).
+[services](services.md). So far they collect [reports of problems](reports.md)
+and share the [clipboard](clipboard.md).
 
 ## Crates
 
@@ -66,7 +67,7 @@ Assumed, not tested:
 - Android without root can't route a LAN for others, or read the clipboard in the
   background.
 - A root daemon on Linux can't reach the desktop clipboard without a helper in the
-  user's session.
+  user's session (true, see [clipboard.md](clipboard.md)).
 
 ## The engine
 

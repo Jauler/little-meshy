@@ -8,7 +8,7 @@ systemd: the hub enables, the service manager on the device runs.
 |---|---|---|
 | Messages | `services.rs` in `meshy-core` | What a service says about itself, what should run, how it's doing |
 | Service manager | `manager.rs` in `meshy-core` | Starts, reloads, stops and restarts services, and answers who runs what |
-| Services | `meshy-services` | The trait `Service` for each one. So far [logs](reports.md), and `Echo` for tests |
+| Services | `meshy-services` | The trait `Service` for each one. So far [logs](reports.md), [clipboard](clipboard.md), and `Echo` for tests |
 | Hub | [hub.md](hub.md#services) | Stores what is enabled, and tells every device |
 
 **It assumes as little as possible about services** (decided by the project owner). Protocols,

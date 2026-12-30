@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use base64::prelude::{Engine, BASE64_URL_SAFE_NO_PAD};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::time::Instant;
 
 use super::*;
 use crate::tests::defaults_work;
@@ -123,8 +124,14 @@ impl Device {
     }
 
     async fn copy(&self, text: &str) -> Vec<Delivery> {
-        self.shared.copied(text.into()).unwrap();
-        self.shared.clone().share().await
+        self.shared.copied(text.into());
+        self.share().await
+    }
+
+    async fn share(&self) -> Vec<Delivery> {
+        let (tell, told) = oneshot::channel();
+        tokio::spawn(self.shared.clone().share(tell));
+        told.await.unwrap()
     }
 
     fn has(&self) -> Option<String> {
@@ -157,7 +164,7 @@ async fn a_copy_gets_to_those_who_want_it_and_the_others_can_ask() {
     assert_eq!(three.copy("2").await, [arrived(2)]);
     assert_eq!(two.has().unwrap(), "2");
     // There is nothing of its own left to send
-    assert_eq!(two.shared.clone().share().await, [arrived(3)]);
+    assert_eq!(two.share().await, [arrived(3)]);
     assert_eq!(three.has().unwrap(), "2");
 }
 
@@ -190,9 +197,10 @@ async fn texts_have_a_limit() {
     let longest = "a".repeat(MAX_TEXT);
     assert_eq!(two.copy(&longest).await, [arrived(3)]);
     assert_eq!(three.has().unwrap(), longest);
-    let problem = two.shared.copied(longest + "a").unwrap_err();
+    assert_eq!(check(&longest), Ok(()));
+    let problem = check(&(longest + "a")).unwrap_err();
     assert_eq!(problem, "it's longer than 1000 KB");
-    assert!(two.shared.copied(String::new()).is_err());
+    assert!(check("").is_err());
 }
 
 #[tokio::test]
@@ -221,6 +229,27 @@ async fn a_device_that_has_moved_is_found_again() {
 }
 
 #[tokio::test]
+async fn nobody_waits_long_for_a_device_that_does_not_answer() {
+    let [two, three, four] = devices().await;
+    // It accepts connections, but nothing more
+    let silent = TcpListener::bind("127.0.0.6:0").await.unwrap();
+    let port = silent.local_addr().unwrap().port();
+    let mut all = two.network.find();
+    let contact = json!({"port": port, "receive": true, "ask": true});
+    all.push(provider(6, contact));
+    two.know(all.clone());
+    four.know(all);
+    let start = Instant::now();
+    let deliveries = two.copy("1").await;
+    assert_eq!(deliveries[0], arrived(3));
+    let problem = deliveries[1].problem.as_deref();
+    assert_eq!(problem, Some("it hasn't answered yet, still trying"));
+    assert_eq!(three.has().unwrap(), "1");
+    assert_eq!(&*four.shared.clone().ask().await.unwrap().text, "1");
+    assert!(start.elapsed() < 2 * EXTRA + Duration::from_secs(5));
+}
+
+#[tokio::test]
 async fn others_that_only_have_the_address_are_refused() {
     let [two, three, _four] = devices().await;
     // Something else listens where device 5 was, and doesn't know the secret
@@ -229,7 +258,8 @@ async fn others_that_only_have_the_address_are_refused() {
     all.push(contact);
     two.know(all.clone());
     fake.know(all);
-    let deliveries = two.copy("secret").await;
+    let mut deliveries = two.copy("secret").await;
+    deliveries.sort_by(|a, b| a.to.cmp(&b.to));
     assert_eq!(deliveries[0], arrived(3));
     let problem = deliveries[1].problem.as_deref();
     assert_eq!(
@@ -264,8 +294,8 @@ async fn others_that_only_have_the_address_are_refused() {
         answer.starts_with("HTTP/1.1 403"),
         "127.0.0.1 is nobody: {answer}"
     );
-    // Once for each stranger, as the hub may have turned it on there just now
-    assert_eq!(three.network.refreshed.load(Ordering::Relaxed), 2);
+    // The hub may have turned it on there just now
+    assert!(three.network.refreshed.load(Ordering::Relaxed) >= 2);
 }
 
 fn contact_port(device: &Device) -> u16 {
