@@ -1,13 +1,14 @@
 #!/bin/sh
-# Builds the Debian packages inside the Linux build container. Use ./dev deb, which also builds
-# the hub with its web page.
+# Builds the Debian packages inside the build container: deb.sh <architecture> [Rust target].
+# Use ./dev deb, which also builds the hub with its web page.
 set -eu
 cd "$(dirname "$0")/.."
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
-arch=$(dpkg --print-architecture)
-built=$CARGO_TARGET_DIR/release
+arch=$1 target=${2:-}
+built=$CARGO_TARGET_DIR/$target/release
+strip=$(dpkg-architecture -a "$arch" -q DEB_HOST_GNU_TYPE 2>/dev/null)-strip
 
-cargo build --locked --release -p meshyd
+cargo build --locked --release ${target:+--target "$target"} -p meshyd
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -24,7 +25,7 @@ package() {
     # Finds the libraries the binaries need, and their oldest version that will do. It insists on
     # a source package's control file.
     mkdir -p "$work/debian" && : > "$work/debian/control"
-    depends=$(cd "$work" && dpkg-shlibdeps -O "$name"/usr/bin/* | sed -n 's/^shlibs:Depends=//p')
+    depends=$(cd "$work" && DEB_HOST_ARCH=$arch dpkg-shlibdeps -O "$name"/usr/bin/* | sed -n 's/^shlibs:Depends=//p')
 
     cat > "$root/DEBIAN/control" <<C
 Package: $name
@@ -68,7 +69,7 @@ C
 }
 
 root=$work/meshyd
-install -Ds -m 755 -t "$root/usr/bin" "$built/meshyd" "$built/meshy"
+install -Ds --strip-program="$strip" -m 755 -t "$root/usr/bin" "$built/meshyd" "$built/meshy"
 install -d -m 755 "$root/etc/meshy"
 cp packaging/meshyd.service "$work"
 package meshyd "" <<'C'
@@ -77,7 +78,7 @@ Description: little-meshy, a peer-to-peer mesh VPN for personal use
 C
 
 root=$work/meshy-hub
-install -Ds -m 755 -t "$root/usr/bin" "$built/meshy-hub"
+install -Ds --strip-program="$strip" -m 755 -t "$root/usr/bin" "$built/meshy-hub"
 install -D -m 644 packaging/hub/hub-deb.toml "$root/etc/meshy-hub/hub.toml"
 install -D -m 644 -t "$root/usr/share/meshy-hub" packaging/hub/firewall.nft
 install -D -m 644 -t "$root/usr/share/doc/meshy-hub/examples" packaging/hub/nginx.conf

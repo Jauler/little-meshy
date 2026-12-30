@@ -236,7 +236,7 @@ and UDP 3479 and 3480 have to be open. The UDP ports are for STUN, see [stun.md]
 
 Instead of the container, `meshy-hub_*.deb` from a release or `./dev deb`. As root:
 
-1. `apt install ./meshy-hub_*.deb`, then set `url` and `public_ip` in `/etc/meshy-hub/hub.toml`.
+1. `apt install ./meshy-hub_*_$(dpkg --print-architecture).deb`, then set `url` and `public_ip` in `/etc/meshy-hub/hub.toml`.
 2. `systemctl enable --now meshy-hub`
 3. Steps 4 and 5 from above. `nginx.conf` is in `/usr/share/doc/meshy-hub/examples`.
 

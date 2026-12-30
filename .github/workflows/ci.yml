@@ -47,7 +47,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: deb, command: deb, path: dist/*.deb }
+          - { name: deb-amd64, command: deb amd64, path: dist/*.deb }
+          - { name: deb-arm64, command: deb arm64, path: dist/*.deb }
+          - { name: deb-armhf, command: deb armhf, path: dist/*.deb }
           - { name: apk-debug, command: android debug, path: android/app/build/outputs/apk/debug/*.apk }
           - { name: apk-release-unsigned, command: android release, path: android/app/build/outputs/apk/release/*.apk }
     name: build (${{ matrix.name }})
@@ -133,7 +135,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: deb, path: dist }
+        with: { pattern: deb-*, merge-multiple: true, path: dist }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: apk-release-unsigned, path: unsigned }
       - name: Sign the app

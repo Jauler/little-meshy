@@ -1,5 +1,6 @@
 # Build environment. "linux" builds and tests the Rust code, "android" adds what the
-# app needs, "web" builds the hub's web page. Use it through ./dev, which picks the stage.
+# app needs, "arm" what packages for ARM need, "web" builds the hub's web page. Use it
+# through ./dev, which picks the stage.
 
 FROM node:24-bookworm-slim AS web
 ENV HOME=/cache/home npm_config_update_notifier=false
@@ -15,6 +16,17 @@ RUN rustup component add rustfmt clippy llvm-tools \
 # ./dev runs the container as the calling user
 RUN mkdir -p /cache/target /cache/home && chmod -R 777 /cache /usr/local/cargo
 ENV HOME=/cache/home CARGO_HOME=/cache/home/.cargo CARGO_TARGET_DIR=/cache/target BYPASS_LLT_SECRETS=1
+
+# The libraries of the other architectures tell dpkg-shlibdeps what a package depends on
+FROM linux AS arm
+RUN dpkg --add-architecture arm64 && dpkg --add-architecture armhf && apt-get update -qq \
+    && apt-get install -y -qq --no-install-recommends gcc-aarch64-linux-gnu gcc-arm-linux-gnueabihf \
+        libc6-dev-arm64-cross libc6-dev-armhf-cross \
+        libc6:arm64 libc6:armhf libgcc-s1:arm64 libgcc-s1:armhf \
+    && rm -rf /var/lib/apt/lists/*
+RUN rustup target add aarch64-unknown-linux-gnu armv7-unknown-linux-gnueabihf
+ENV CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+    CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc
 
 FROM linux AS android
 RUN apt-get update -qq \

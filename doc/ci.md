@@ -11,7 +11,7 @@ so a failure can be repeated on a development machine.
 |---|---|
 | `version` | Only on a tag: fails when it isn't `v` and the version in `Cargo.toml` |
 | `check` | Formatting and clippy |
-| `build` | The Debian packages of `meshyd` and the hub, the debug APK and the unsigned release APK, side by side |
+| `build` | The Debian packages of `meshyd` and the hub for amd64, arm64 and armhf, the debug APK and the unsigned release APK, side by side |
 | `unit-tests` | All crates, including the Linux layer, and coverage of core |
 | `e2e-linux` | Four nodes and a relay |
 | `e2e-android` | The same plus an emulated phone, with the debug APK from `build` |
@@ -80,4 +80,15 @@ other off.
   restarts them if they were running.
 - **Removing a package, even with purge, keeps its folder in `/var/lib`.** Without the key in it
   a machine has to join again, and without the hub's, all of them.
-- One job builds both, so the hub can't be missing in a release.
+- One job per architecture builds both, so the hub can't be missing in a release.
+- **arm64 and armhf are cross-compiled** in the stage `arm` of `docker/build.Dockerfile`, which has
+  the libraries of both, so that `dpkg-shlibdeps` finds the dependencies. Rejected: compiling
+  under emulation, which is many times slower.
+- **armhf means ARMv7**, as in Debian: a Raspberry Pi 2 or newer. Raspberry Pi OS also calls its
+  packages for ARMv6 armhf, so on a Pi 1 or the first Zero ours install but don't run. Many
+  newer Pis have a 32-bit system on a 64-bit kernel: `dpkg --print-architecture` tells which
+  package fits, `uname -m` doesn't.
+- **How the ARM packages were tested:** in a virtual machine with Debian's arm64 image, armhf
+  programs next to arm64 ones, kernel WireGuard and neptun, and the armhf hub. All reached each
+  other directly. GitHub only builds them. Running single programs with `qemu-user`, as
+  Docker does for other architectures, isn't enough: it lacks the netlink that WireGuard needs.
