@@ -71,4 +71,10 @@ drops unknown packets):
 
 On a real server, Docker's port forwarding keeps the sender's address and port.
 
-Not tested: real NATs on both sides, and packet loss.
+Real NATs, by hand on 2026-12-30: a Raspberry Pi behind a mobile carrier's NAT (4G modem) and
+three devices behind a home router. The Pi got direct paths to the laptop, a phone and a tablet
+at home, and to a server whose firewall only lets answers in, about 55 ms, no loss in 80 pings.
+Another phone and a Linux machine in the same home stayed on the relay during 6 s of pings, not
+looked into.
+
+Not tested: a phone on mobile data, and packet loss.

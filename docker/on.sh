@@ -33,11 +33,14 @@ ssh "$host" "cd $folder && cat > .files.new && touch .files &&
 
 quoted=
 for word in "$@"; do quoted="$quoted '$(printf %s "$word" | sed "s/'/'\\\\''/g")'"; done
+# The E2E tests install the app that is there, which would be the one of an earlier run
+first=
+case " $* " in " e2e"*" --android "*) first="./dev android &&" ;; esac
 tty=; [ -t 0 ] && [ -t 1 ] && tty=-t
 status=0
 # One command at a time per checkout, as the next one changes its files
-ssh $tty "$host" "cd $folder && exec 9>.lock && flock 9 && MESHY_CACHE=meshy-build-$name ANDROID_HOME=/var/lib/meshy-dev/sdk \
-    ./dev $quoted" || status=$?
+ssh $tty "$host" "cd $folder && exec 9>.lock && flock 9 &&
+    export MESHY_CACHE=meshy-build-$name ANDROID_HOME=/var/lib/meshy-dev/sdk && $first ./dev $quoted" || status=$?
 
 if [ "$1" = e2e ]; then
     logs=tests/e2e/logs/${host#*@}
