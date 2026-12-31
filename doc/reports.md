@@ -51,6 +51,12 @@ Automatic ones: one in 6 hours for the same cause and peer, 6 a day. That's kept
 - **At most 5 MB each.** If it's more, the oldest logs are left out.
 - **Without a collector nothing is tried,** and with one that can't be reached, less and less
   often, up to once an hour. Otherwise it would cost battery.
+- **A report about libtelio's end may arrive 70 s late.** The restart removes the tunnel for about
+  50 ms just when the report is being sent. In GitHub's logs of 2026-12-31 the attempt began 15 to
+  25 ms before that and never recovered, so it took 10 s to fail and 60 s until the next one. On
+  littleworker the report was ready 240 ms earlier and arrived at once. The likely reason, tried
+  only in a container: a connection opened without the tunnel gets the address of the normal
+  network and keeps it when the tunnel is back. Accepted, as nothing is lost.
 
 Rejected:
 

@@ -163,5 +163,7 @@ def test_the_end_of_a_task_in_libtelio_is_reported(collector, mesh):
     ended = lambda: [e for e in errors() if e.startswith("Task DerpRelay ended with an error")]
     before = len(ended())  # from when an earlier test did the same
     node.break_libtelio()
-    wait_until(lambda: len(ended()) > before, 60, "the report arrives")
+    # The restart removes the tunnel while the report is being sent. If that attempt fails, it
+    # takes 10 s, and the next one comes 60 s later.
+    wait_until(lambda: len(ended()) > before, 100, "the report arrives")
     wait_until(lambda: node.link(mesh[1]) == "direct" == mesh[1].link(node), 60, "it's back")
