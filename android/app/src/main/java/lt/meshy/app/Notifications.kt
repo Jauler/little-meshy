@@ -10,7 +10,7 @@ import android.content.Intent
 import android.net.Uri
 import java.util.concurrent.atomic.AtomicInteger
 
-/** About files. Without the permission for notifications, Android drops them. */
+/** Mostly about files. Without the permission for notifications, Android drops them. */
 class Notifications(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
 
@@ -21,7 +21,10 @@ class Notifications(private val context: Context) {
         val sending = NotificationChannel(
             SENDING, "Sending files", NotificationManager.IMPORTANCE_LOW,
         )
-        manager.createNotificationChannels(listOf(received, sending))
+        val starting = NotificationChannel(
+            STARTING, "Starting with the phone", NotificationManager.IMPORTANCE_LOW,
+        )
+        manager.createNotificationChannels(listOf(received, sending, starting))
     }
 
     /** `file` opens when there is only one, and otherwise the list of downloads. */
@@ -52,6 +55,13 @@ class Notifications(private val context: Context) {
         )
     }
 
+    /** Newer versions of Android only show it if it takes long. */
+    fun starting(): Notification = Notification.Builder(context, STARTING)
+        .setSmallIcon(R.drawable.ic_tile)
+        .setContentTitle("Starting")
+        .setOngoing(true)
+        .build()
+
     /** `stop` ends it. Without a percentage, it isn't known how long it takes. */
     fun sending(title: String, text: String, percent: Int?, stop: PendingIntent?): Notification {
         val builder = Notification.Builder(context, SENDING)
@@ -81,10 +91,12 @@ class Notifications(private val context: Context) {
 
     companion object {
         const val SENDING_ID = 1
+        const val STARTING_ID = 2
         private const val RECEIVED = "received"
         private const val SENDING = "sending"
+        private const val STARTING = "starting"
 
         /** New ones after a restart may replace the old ones, which doesn't hurt. */
-        private val next = AtomicInteger(SENDING_ID + 1)
+        private val next = AtomicInteger(STARTING_ID + 1)
     }
 }

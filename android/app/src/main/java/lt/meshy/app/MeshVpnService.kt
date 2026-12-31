@@ -67,16 +67,21 @@ class MeshVpnService : VpnService(), Platform {
         }
         Log.d(TAG, "asked to start, again=${intent == null}")
         isOn = true
+        if (intent?.action == ACTION_FROM_BACKGROUND) {
+            // Android insists on it. Ends with the tunnel, which keeps the app alive from then on.
+            startForeground(Notifications.STARTING_ID, Notifications(this).starting())
+        }
         worker.execute { startNode(startId) }
         return START_STICKY
     }
 
     private fun startNode(startId: Int) {
+        // Not afterwards, as openTunnel() can already have failed by then
+        lastError = null
         try {
             val running = node
             if (running != null) running.refresh()
             else node = MeshNode.start(filesDir.path, this, downloads(), LeftOut(this).installed())
-            lastError = null
         } catch (e: MeshException.Failed) {
             fail(e.reason, startId)
         }
@@ -103,7 +108,13 @@ class MeshVpnService : VpnService(), Platform {
     /** The user turned on another VPN, or turned this one off in the system settings. */
     override fun onRevoke() {
         Log.i(TAG, "the VPN was turned off by the system")
+        turnedOff()
+    }
+
+    /** By the person, but not in this app. So it also stays off after a restart. */
+    private fun turnedOff() {
         isOn = false
+        Wanted(this).set(false)
         worker.execute { stopNode(); stopSelf() }
     }
 
@@ -133,8 +144,15 @@ class MeshVpnService : VpnService(), Platform {
         } catch (e: RuntimeException) {
             throw MeshException.Failed("Android refused the tunnel: $e")
         }
-        return tunnel?.detachFd()
-            ?: throw MeshException.Failed("the VPN permission is missing, turn it on in the app")
+        if (tunnel == null) {
+            // Another VPN came first, or the permission was taken away, and nobody told us
+            lastError = "the VPN permission is missing, turn it on in the app"
+            Log.w(TAG, "can't open the tunnel: $lastError")
+            turnedOff()
+            throw MeshException.Failed("the VPN permission is missing")
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        return tunnel.detachFd()
     }
 
     // Both VpnService and Platform have this function
@@ -193,6 +211,7 @@ class MeshVpnService : VpnService(), Platform {
     companion object {
         private const val TAG = "meshy"
         private const val ACTION_STOP = "lt.meshy.app.STOP"
+        private const val ACTION_FROM_BACKGROUND = "lt.meshy.app.FROM_BACKGROUND"
 
         @Volatile
         private var current: MeshVpnService? = null
@@ -238,12 +257,23 @@ class MeshVpnService : VpnService(), Platform {
 
         /** Makes a running node ask the hub for changes. */
         fun start(context: Context) {
+            Wanted(context).set(true)
             isOn = true
             lastError = null
             context.startService(Intent(context, MeshVpnService::class.java))
         }
 
+        /** While the app has no screen. Android only allows it for a few reasons, or throws. */
+        fun startFromBackground(context: Context) {
+            context.startForegroundService(
+                Intent(context, MeshVpnService::class.java).setAction(ACTION_FROM_BACKGROUND)
+            )
+            Wanted(context).set(true)
+            isOn = true
+        }
+
         fun stop(context: Context) {
+            Wanted(context).set(false)
             isOn = false
             if (current == null) return
             context.startService(

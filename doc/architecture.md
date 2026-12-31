@@ -129,8 +129,37 @@ This is the one place where the layers don't separate cleanly:
 ## Android decisions
 
 - `VpnService` keeps the app alive while the tunnel is open, so there is no foreground
-  notification, except while [files](files.md#android) are being sent. Android starts the
-  service again if the app dies.
+  notification, except while [files](files.md#android) are being sent and for a moment after a
+  restart. If the app crashes or is killed, Android does **not** start it again, although the
+  service is `START_STICKY`: the tunnel disappears first, and with it Android forgets the service
+  (seen in the emulator with Android 11 and 16).
+- **On again after a restart and after an app update, if it was on** (`Autostart.kt`). There is
+  no switch for it.
+  - `Wanted` remembers what the person wants: the switch, joining and leaving change it, and so
+    does turning on another VPN or removing ours in the system settings. A failure doesn't.
+    If Android gives us no tunnel, because the permission is gone or another VPN came first, that
+    counts as turned off too. Trying again at every start would fight the other VPN.
+  - Rejected for now: **Android's always-on VPN** (`SUPPORTS_ALWAYS_ON`). It has to be turned on
+    in the system settings, it conflicts with our own switch, and its option "Block connections
+    without VPN" would probably cut off the internet, and the apps without the mesh. It's what
+    to change to if our own way causes problems.
+  - **Another VPN is never pushed out.** After a restart Android has forgotten whose turn it is,
+    so `VpnService.prepare()` is needed, and that ends any other VPN without asking. So it's only
+    called if ours was on and no other VPN is. If another one starts later, it wins and ours
+    stays off. What's left: one that is still connecting can't be seen. That only matters if it
+    was turned on while our app wasn't running, as we otherwise know about it.
+  - Android 9 to 11 don't let an app start a plain service then. A foreground service of the type
+    `systemExempted` works everywhere, also with the limits of Android 15 for `BOOT_COMPLETED`.
+    It ends when the tunnel is open. Until then there is a notification, which Android 12 and
+    later only show after 10 s.
+  - Only **after the first unlock**, because the private key can't be read before. Rejected:
+    direct boot, which would need the key outside of the encrypted storage.
+  - It doesn't start after a **force stop**, until the app was opened again. Android saves that
+    only after about 10 s, so a restart right after opening it doesn't count. Some manufacturers
+    also stop apps from starting by themselves, unless that is allowed in their settings.
+  - Versions before 0.5.0 remembered nothing. At the update from one, Android still knows how
+    important the app was when it was stopped, which tells whether the tunnel was open. Before
+    Android 11 it doesn't, so there it has to be turned on once more.
 - libtelio can't see network changes on Android. The app reports them, but only when an
   IPv4 address changed (`NetworkTracker`), because reconnecting interrupts connections.
 - Backups are off, since they would copy the private key.

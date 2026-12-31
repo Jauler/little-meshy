@@ -213,3 +213,35 @@ def test_a_problem_can_be_reported_on_the_phone(phone, mesh, hub):
     assert "DEBUG telio" in text and "SecretKey([" not in text
     phone.tap("confirm")
     hub.choose(collector, enabled=False, service="logs")
+
+
+def test_without_the_permission_it_is_off_and_says_why(phone, mesh):
+    phone.stop()
+    phone.run(f"appops set {phone.APP} ACTIVATE_VPN ignore")
+    phone.app("on")
+    phone.open_screen()
+    phone.shows("detail", "permission is missing")
+    assert phone.says("word", "Off") and not phone.has_tunnel()
+    phone.run(f"appops set {phone.APP} ACTIVATE_VPN allow")
+    phone.start()
+    assert_reachable(phone, mesh)
+
+
+@pytest.mark.parametrize("what", ["update", "reboot"])
+def test_it_comes_back_only_if_it_was_on(phone, mesh, what):
+    def interrupt():
+        before = phone.asked_to_start()
+        getattr(phone, what)()
+        asked = lambda: phone.asked_to_start() not in ("", before)
+        wait_until(asked, 60, "the app was asked to start")
+
+    interrupt()
+    wait_until(phone.has_tunnel, 15, "it turned itself on")
+    assert_reachable(phone, mesh)
+
+    phone.stop()
+    interrupt()
+    assert phone.asked_to_start().endswith("next=STAY_OFF")
+    assert not phone.has_tunnel()
+    phone.start()
+    assert_reachable(phone, mesh)
