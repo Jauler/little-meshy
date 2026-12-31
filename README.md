@@ -24,7 +24,7 @@ A device takes files once "Receive files" is turned on for it on the hub's page.
 
 With "Shared clipboard" turned on for some devices there, what is copied on one can be pasted on the others. On sway or KDE, start `meshy clipboard` with the desktop, for example with `exec meshy clipboard` in sway's config. `meshy copy` and `meshy paste` do it by hand, also without a desktop.
 
-On Android, scan the QR code of the invite with the camera, or paste its code in the app. To send files, choose little-meshy behind the share button of any app.
+On Android, scan the QR code of the invite with the camera, or paste its code in the app. To send files, choose little-meshy behind the share button of any app. If an app doesn't work while little-meshy is on, add it to "Apps without the mesh" in the app. Android Auto is on that list from the start.
 
 Everything else is set at the hub. Devices ask it for changes every 5 minutes, or at once
 with `meshy refresh`. Don't run `meshyd` next to the NordVPN app: both use 100.64.0.0/10.

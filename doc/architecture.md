@@ -119,7 +119,31 @@ This is the one place where the layers don't separate cleanly:
 - `DebugActivity` lets tests control the app through adb. It's only in debug builds.
 - **One screen with only what a phone needs:** on and off, join, leave, refresh settings, and
   whether it's connected. Everything about other devices belongs on the hub's web page. The
-  Rust status still has peers and links, for `DebugActivity` and the tests.
+  Rust status still has peers and links, for `DebugActivity` and the tests. The one exception
+  is the list below.
+- **Apps without the mesh** (`AppsActivity`) are a list in the app, not at the hub. Only the
+  phone knows which apps it has, which is private and changes often, and it concerns no other
+  device. The problem is noticed on the phone, such as in a car, and can be fixed there without
+  the hub. Rejected: one list at the hub for all phones. It could come later, as a default.
+  - They behave as if little-meshy was off: no devices, and [no LANs](lan-routing.md#on-android-the-table-wins)
+    behind them. Our own app isn't in the list, as files and the clipboard need the mesh.
+  - **Only leaving out.** Rejected: "only these apps", as each new app would silently have no mesh.
+  - **Android Auto is on it by default**, because its wireless connection doesn't work while a
+    VPN is on: seen by the project owner with this app, and leaving it out helped with NordVPN's.
+    It's `com.google.android.projection.gearhead`
+    ([Exodus Privacy](https://reports.exodus-privacy.eu.org/en/reports/494710), which has it from
+    Google Play). With this app, that leaving it out is enough isn't tested yet.
+  - Only what the person chose is saved (`LeftOut.kt`), so a default that was switched off stays
+    off, and a new default would reach everyone else. Leaving the network keeps it.
+  - **Another list needs a new tunnel**, as `VpnService` can't change one, and that briefly
+    interrupts connections. So changes apply together when the list is left. The list is part of
+    `TunnelSettings`, so the same one changes nothing.
+  - **Android turns the names into uids when the tunnel is made.** An app that is installed later,
+    or again, has a new one and would be in the mesh while the list says otherwise. So only
+    installed apps are passed on, with their uid, and again whenever one is installed or removed.
+    Apps that share a uid, such as some that come with Android, are only left out together.
+  - The app sees only apps with an icon and those named under `<queries>` in the manifest.
+    Rejected: `QUERY_ALL_PACKAGES`, which shows everything.
 - "Connected" means that the relay or any direct path works (`Status::is_connected`), so
   the app doesn't look broken while only the hub is down.
 - The screen asks for the status every second while it's visible, but draws only changes.

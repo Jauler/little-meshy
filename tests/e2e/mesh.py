@@ -262,7 +262,7 @@ class Phone(Node):
         wait_until(online, 30, "the phone is online")
         # The app has to work without them. Some versions of Android come without.
         services = "com.google.android.gms"
-        if f"package:{services}\n" in self.run("pm list packages").stdout.replace("\r", ""):
+        if self.has_app(services):
             self.run(f"pm disable-user --user 0 {services}")
         # Other apps don't, and their complaints would cover ours
         self.run("settings put global hide_error_dialogs 1")
@@ -289,6 +289,21 @@ class Phone(Node):
 
     def has_tunnel(self):
         return self.ip in self.run("ip -4 addr show", check=False).stdout
+
+    def tunnel(self):
+        """A higher number for each new tunnel, or None. The first one stays until the end."""
+        lines = self.run("ip -o -4 addr show", check=False).stdout.splitlines()
+        return max((int(line.split(":")[0]) for line in lines if f" {self.ip}/" in line),
+                   default=None)
+
+    def has_app(self, package):
+        return f"package:{package}\n" in self.run("pm list packages").stdout.replace("\r", "")
+
+    def app_pings(self, package, ip):
+        """As if this app did it, since Android decides by the uid who uses the tunnel"""
+        listed = self.run(f"pm list packages -U {package}").stdout.split("\n")
+        uid = next(line.split("uid:")[1] for line in listed if line.startswith(f"package:{package} "))
+        return self.run(f"su {uid.strip()} ping -c 1 -W 2 {ip}", check=False).returncode == 0
 
     def link(self, peer):
         """Its own view, like Node.link"""

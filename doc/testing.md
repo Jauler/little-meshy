@@ -181,6 +181,14 @@ uses another version, a folder in the `system-images` of the SDK.
 - `am start -W` never returns for an activity without a screen.
 - The screen is read and tapped with `uiautomator dump` and `input tap`, by the ids in
   `layout/main.xml`. Looks are only checked by eye.
+- **A second app** for [apps without the mesh](architecture.md#android-decisions) is one that comes
+  with the phone: `su <uid> ping` in adb's shell is treated like that app, as Android decides by the
+  uid who uses the tunnel (`Phone.app_pings`). The test uses Contacts, always the same app, and
+  checks that it still reaches the hub's own address, so that it can't fail for another reason.
+  The image for Android 11 also has Android Auto, so its default is tested too.
+- After a tunnel was replaced, the interface of the first one stays until little-meshy is turned
+  off. Android routes nothing to it. So look at the newest one (`Phone.tunnel`).
+- Installing an app that is left out again, which changes its uid, was tried by hand on 2026-12-31.
 - Keep a reference to the `ParcelFileDescriptor` of the tunnel for as long as it's used.
   Otherwise the garbage collector closes it, and the tunnel disappears. We avoid this by
   detaching the descriptor and handing it to libtelio.
@@ -206,6 +214,10 @@ laptop, in the same Wi-Fi. Direct connection after 2 s, ping both ways without l
 after the relay was stopped. The [clipboard](clipboard.md) was tried there on 2026-12-30.
 
 Still open:
+
+Android Auto, which needs a car: connecting while little-meshy is on, turning it on during a
+connection, and changing a route at the hub during one, as that replaces the tunnel. If it still
+fails, another app may have to be left out too, such as Google Play services.
 
 Battery use, switching between Wi-Fi and mobile data, manufacturer restrictions on
 background apps, and Nord's relays and API.

@@ -1,5 +1,7 @@
 import time
 
+import pytest
+
 from mesh import one_by_one, wait_until
 
 
@@ -58,6 +60,60 @@ def test_the_screen_shows_and_controls_it(phone, mesh):
     assert not phone.has_tunnel()
     phone.tap("power")
     wait_until(lambda: phone.says("word", "Connected"), 20, "it's connected again")
+    assert_reachable(phone, mesh)
+
+
+AUTO = "com.google.android.projection.gearhead"
+CONTACTS = "com.android.contacts"
+HUB = "10.77.0.2"  # reached without the mesh
+
+
+def test_android_auto_is_left_out_from_the_start(phone, mesh):
+    if not phone.has_app(AUTO):
+        pytest.skip("this version of Android comes without it")
+    assert phone.app_pings(AUTO, HUB)
+    assert not phone.app_pings(AUTO, mesh[0].ip)
+    assert phone.pings(mesh[0])
+
+
+def open_apps(phone):
+    phone.open_screen()
+    phone.tap("left_out")
+    wait_until(lambda: phone.view("app_name") is not None, 20, "the list of apps is there")
+
+
+def switch_contacts(phone, expected):
+    open_apps(phone)
+    phone.tap("search")
+    phone.run("input text contacts")
+    phone.shows("app_name", "Contacts")
+    phone.tap("app_switch")
+    wait_until(lambda: phone.view("app_switch").get("checked") == expected, 10, "it's switched")
+
+
+def test_an_app_can_be_left_out(phone, mesh):
+    """Always the same app, as others may not reach the node for reasons of their own"""
+    in_mesh = lambda: phone.app_pings(CONTACTS, mesh[0].ip)
+    assert in_mesh() and phone.app_pings(CONTACTS, HUB)
+    first = phone.tunnel()
+    switch_contacts(phone, "true")
+    assert phone.tunnel() == first, "changes wait until the list is left"
+    phone.run("input keyevent KEYCODE_HOME")
+    wait_until(lambda: phone.tunnel() not in (None, first), 10, "there is a new tunnel")
+    assert not in_mesh() and phone.app_pings(CONTACTS, HUB)
+    assert_reachable(phone, mesh)
+    assert not in_mesh()
+
+    second = phone.tunnel()
+    open_apps(phone)
+    phone.run("input keyevent KEYCODE_HOME")
+    time.sleep(6)  # the engine also compares by itself every 5 s
+    assert phone.tunnel() == second, "nothing was switched"
+
+    switch_contacts(phone, "false")
+    phone.run("input keyevent KEYCODE_HOME")
+    wait_until(lambda: phone.tunnel() not in (None, second), 10, "there is a new tunnel")
+    wait_until(in_mesh, 30, "the app is back in the mesh")
     assert_reachable(phone, mesh)
 
 

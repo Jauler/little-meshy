@@ -42,6 +42,8 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    // Tests can throw exceptions of Android, which are empty shells there
+    testOptions { unitTests.isReturnDefaultValues = true }
     buildFeatures { buildConfig = true }
 }
 

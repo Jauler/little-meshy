@@ -47,6 +47,10 @@ class MeshVpnService : VpnService(), Platform {
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             .build()
         connectivity.registerNetworkCallback(request, networkCallback)
+        registerReceiver(installs, IntentFilter(Intent.ACTION_PACKAGE_ADDED).apply {
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addDataScheme("package")
+        })
         registerReceiver(screen, IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
             addAction(Intent.ACTION_USER_PRESENT)
         })
@@ -71,7 +75,7 @@ class MeshVpnService : VpnService(), Platform {
         try {
             val running = node
             if (running != null) running.refresh()
-            else node = MeshNode.start(filesDir.path, this, downloads())
+            else node = MeshNode.start(filesDir.path, this, downloads(), LeftOut(this).installed())
             lastError = null
         } catch (e: MeshException.Failed) {
             fail(e.reason, startId)
@@ -108,6 +112,7 @@ class MeshVpnService : VpnService(), Platform {
         isOn = false
         connectivity.unregisterNetworkCallback(networkCallback)
         unregisterReceiver(screen)
+        unregisterReceiver(installs)
         worker.execute(::stopNode)
         worker.shutdown()
         super.onDestroy()
@@ -117,6 +122,10 @@ class MeshVpnService : VpnService(), Platform {
         val builder = Builder().setSession("little-meshy").setMtu(settings.mtu.toInt())
             .addAddress(settings.address, 32)
         settings.routes.forEach { builder.addRoute(it.address, it.prefix.toInt()) }
+        val missing = leaveOutInstalled(settings.leftOut.map { it.name }) {
+            builder.addDisallowedApplication(it)
+        }
+        if (missing.isNotEmpty()) Log.d(TAG, "can't leave out $missing, not installed")
         // Otherwise Android treats all traffic as if it cost money
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
         val tunnel = try {
@@ -132,6 +141,22 @@ class MeshVpnService : VpnService(), Platform {
     override fun protect(socket: Int): Boolean = super<VpnService>.protect(socket)
 
     override fun showCopied(text: String) = setClipboard(text)
+
+    /** On the worker, so that it comes after a start that is still going on */
+    private fun leaveOut() = worker.execute { node?.leaveOut(LeftOut(this).installed()) }
+
+    /** A tunnel only leaves out the apps that were there when it was made. */
+    private val installs = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val app = intent.data?.schemeSpecificPart
+            // Which other apps this phone has is private, so not even the log gets them
+            if (app !in LeftOut(context).chosen()) return
+            // An update keeps the uid
+            val update = intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)
+            Log.d(TAG, "${intent.action} $app, update=$update")
+            if (!update) leaveOut()
+        }
+    }
 
     /** Copies from other devices are missed while the phone sleeps */
     private val screen = object : BroadcastReceiver() {
@@ -205,6 +230,11 @@ class MeshVpnService : VpnService(), Platform {
 
         private fun running(): MeshNode =
             current?.node ?: throw MeshException.Failed("little-meshy is off")
+
+        /** After the choice of apps changed. If it's off, the next start reads them. */
+        fun leaveOut() {
+            current?.leaveOut()
+        }
 
         /** Makes a running node ask the hub for changes. */
         fun start(context: Context) {
