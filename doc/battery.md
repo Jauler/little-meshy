@@ -119,9 +119,16 @@ decision in `wg_controller.rs`. New peers start as relayed.
 
 Why it is like this:
 
-- **No messages between nodes.** Both ends see the same traffic, so they decide alike.
-  If one is slower, its direct packets make WireGuard switch the other one back to
-  direct (tested with the kernel). The next consolidation corrects that.
+- **One ping, but no agreement between nodes.** Both ends see the same traffic, so they decide alike,
+  only not at the same moment. Direct packets of the slower one make WireGuard switch the other one
+  back to direct. So who moves a peer from direct to the relay sends it one ping there, and
+  WireGuard at the other end follows it, even while the checks of a sleeping phone stand still. If
+  the ping gets lost and we are pulled back, the next check moves the peer again, with another ping.
+  Without the ping, a pair switched for as long as the two disagreed, see
+  [past_bugs](past_bugs/quiet-paths-switching.md). Tested with the kernel and neptun on both ends.
+- **Bytes counted over more than 10 s are spread evenly.** Nobody reads the counters while a phone
+  sleeps, so the keepalives of all that time would look like traffic, and keep the path direct.
+  The price: a short burst just before waking up may not count (calculated).
 - **A request from the other side wins** over our own measurement, so small differences
   between the ends don't matter.
 - **When our relay is down, a quiet peer stays direct**, as nothing else is left.

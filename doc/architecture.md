@@ -53,6 +53,16 @@ and the services should behave the same on both.
 - **Every layer keeps the requested state and consolidates it**, as described in
   [libtelio.md](libtelio.md#core-principle). Changes trigger it, with a periodic check
   as a safety net.
+- **What devices agree on heals itself.** Any message can be lost, late, repeated, or unknown to an
+  older version, and any device can sleep or restart at any moment. So:
+  - A message only makes things faster. Without it, each device still gets to a working state
+    alone, from what it sees, within a known time.
+  - Nobody waits for an answer without a limit, or relies on what the other one was told before.
+  - When two devices disagree, traffic still gets through. Switching paths too often is a bug, but a
+    small one. Losing the connection until somebody restarts something is a big one.
+
+  Decided with the project owner in December 2026, after a sleeping phone and another device
+  disagreed about their path for minutes: it switched back and forth, but recovered alone.
 - The boundary between core and the OS layer is a Rust trait defined in core. Add to it
   when a service needs something, not in advance. A fake implementation makes core
   testable without root.

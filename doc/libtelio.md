@@ -46,6 +46,8 @@ On the `meshy` branch. All could go upstream.
 | Ping the DERP server, and connect again without an answer | Phones noticed a dead relay connection late after sleeping, see [battery.md](battery.md#pings-to-the-relay). Off unless `ping_interval` is set. Also answers pings of the server, and makes the pauses between attempts suspend-aware and a bit random, always |
 | Connect directly only to peers with enough traffic | Battery, same. Off unless set |
 | Let single peers be connected directly always or never | See [battery.md](battery.md#always-or-never-for-single-pairs). A field of `config::Peer`, on demand unless set |
+| Ping a peer after moving it to the relay | Quiet pairs switched between direct and the relay for minutes, see [past_bugs](past_bugs/quiet-paths-switching.md). Always on. Also tells in the log which traffic makes a quiet peer busy again |
+| Spread bytes counted over a long sleep | The keepalives of that time looked like traffic, see [battery.md](battery.md#direct-paths-on-demand) |
 | Upgrade busy peers of kernel WireGuard without relayed keepalives | Two Linux machines stayed on the relay, see [past_bugs](past_bugs/linux-pairs-stay-relayed.md) |
 | Ignore pongs of old pings | Nodes switched to addresses that no longer worked, see [past_bugs](past_bugs/old-ping-answers.md). Also reads all waiting packets when STUN resumes |
 | Ping from the address that is tested | Others were told to use addresses they can't reach, see [past_bugs](past_bugs/unreachable-addresses.md). Linux and Android only |

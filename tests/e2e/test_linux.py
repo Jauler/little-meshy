@@ -148,6 +148,53 @@ def test_direct_paths_only_while_busy(mesh, hub):
     wait_until(lambda: all_linked(mesh, "direct"), 60, "all are direct again")
 
 
+def test_both_ends_of_a_quiet_path_return_to_the_relay(mesh, hub):
+    """Although one end would stay direct for much longer. A phone does that when it sleeps."""
+    # One of each adapter, so every combination is there
+    hasty, patient = (mesh[0], mesh[2]), (mesh[1], mesh[3])
+    pairs = [(a, b) for a in hasty for b in patient]
+    moves = lambda node: int(
+        node.run("grep -c 'Moving peer .* to the relay' /tmp/log", check=False).stdout)
+    # In this order for the same reason as in test_direct_paths_only_while_busy
+    hub.direct("busy", *mesh)
+    # Each check of a direct path, every 5 s, is a chance to pull the other end back. Three of them
+    # can fall into the 10 s over which speed is averaged, up to 1.8 KB.
+    hub.set(keepalive_relayed_secs=0, idle_timeout_secs=120,
+            upgrade_bytes_per_sec=300, idle_bytes_per_sec=300)
+    for node in hasty:
+        hub.set_for(node, idle_timeout_secs=15)
+    try:
+        for node in one_by_one(mesh):
+            node.refresh()
+        wait_until(lambda: all_linked(mesh, "idle"), 60, "nobody talks")
+        for a, b in pairs:
+            a.run(f"ping -i 0.1 -s 1000 {b.ip} > /dev/null & sleep 0.1")
+        wait_until(lambda: all(all_linked(p, "direct") for p in pairs), 60, "busy pairs go direct")
+        before = {node: moves(node) for node in mesh}
+        for node in hasty:
+            node.run("pkill ping")
+        wait_until(lambda: all(moves(n) > before[n] for n in hasty), 40, "the hasty ones leave")
+        # The other one of their two peers may have been busy a moment longer
+        relayed = lambda: all(all_linked(p, "relay") for p in pairs)
+        wait_until(relayed, 15, "the patient ones follow")
+        # Long enough for five checks
+        for _ in range(25):
+            time.sleep(1)
+            assert relayed()
+        # One per peer, and one more in case packets of both ends cross
+        assert all(moves(n) - before[n] <= 3 for n in hasty)
+        assert all(moves(n) == before[n] for n in patient)
+    finally:
+        for node in hasty:
+            node.run("pkill ping", check=False)
+            hub.set_for(node)
+        hub.set()
+        hub.direct("always", *mesh)
+        for node in one_by_one(mesh):
+            node.refresh()
+    wait_until(lambda: all_linked(mesh, "direct"), 60, "all are direct again")
+
+
 def test_pairs_can_differ(mesh, hub):
     """One is always direct and one never, while all others only are when busy"""
     kernel1, kernel2, neptun1, neptun2 = mesh

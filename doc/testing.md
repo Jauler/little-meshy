@@ -12,7 +12,7 @@ Everything builds in containers, so only Docker, Python and pytest are needed.
 |---|---|
 | `./dev check` | The web page's types, formatting, clippy, unit and OS layer tests, coverage of core |
 | `./dev test -p meshyd` | The tests of one crate |
-| `./dev e2e` | Four Linux nodes and a hub, then three nodes behind NAT, about 8 minutes |
+| `./dev e2e` | Four Linux nodes and a hub, then three nodes behind NAT, about 10 minutes |
 | `./dev android`, then `./dev e2e --android` | The same plus a phone, 2 minutes more. Needs `/dev/kvm` and the Android SDK with the emulator and `system-images;android-30;google_apis;x86_64` |
 
 `--keep` leaves the containers running, to look around with `docker exec
