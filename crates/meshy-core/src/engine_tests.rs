@@ -20,6 +20,10 @@ struct World {
     disturbed: bool,
     replace_tunnel: bool,
     links: Links,
+    /// What the transport says until its next start
+    failure: Option<String>,
+    /// Then it says it again right after each start
+    fails_again: bool,
     tunnels: u32,
 }
 
@@ -91,6 +95,7 @@ impl Transport for Fake {
         if bad {
             return Err("bad features".into());
         }
+        self.with(|w| w.failure = w.fails_again.then(|| "broken".into()));
         Ok(())
     }
     async fn replace_tunnel(&mut self, tunnel: u32) -> Result<(), Cause> {
@@ -108,6 +113,9 @@ impl Transport for Fake {
     }
     async fn network_changed(&mut self) -> Result<(), Cause> {
         self.call("reconnect", String::new())
+    }
+    async fn failure(&mut self) -> Option<String> {
+        self.with(|w| w.failure.clone())
     }
     async fn stop(&mut self) {
         self.call("stop", String::new()).unwrap();
@@ -431,6 +439,136 @@ async fn everything_starts_again_when_the_tunnel_cannot_be_replaced() {
         fake.log(),
         ["open", "start 3", "mesh n2", "system 100.64.1.1"]
     );
+}
+
+const RESTART: [&str; 2] = ["stop", "close"];
+
+/// The numbers of the tunnels it was started with
+fn starts(fake: &Fake) -> Vec<String> {
+    let log = fake.log().into_iter();
+    log.filter_map(|l| l.strip_prefix("start ").map(String::from))
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_transport_is_started_again_at_once() {
+    let (handle, fake, _task) = started(&[1, 2]).await;
+    fake.log();
+    fake.with(|w| w.failure = Some("broken".into()));
+    handle.wake(Trigger::LinksChanged);
+    settle().await;
+    let log = fake.log();
+    assert_eq!(log[..2], RESTART);
+    assert_eq!(
+        log[2..],
+        ["open", "start 2", "mesh n2", "system 100.64.1.1"]
+    );
+    let status = handle.status().await.unwrap().unwrap();
+    assert!(status.problems.is_empty(), "{:?}", status.problems);
+    ticks(300).await;
+    assert!(fake.log().is_empty(), "once is enough");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lost_event_about_a_failure_only_costs_a_tick() {
+    let (_handle, fake, _task) = started(&[1, 2]).await;
+    fake.log();
+    fake.with(|w| w.failure = Some("broken".into()));
+    ticks(1).await;
+    assert_eq!(starts(&fake), ["2"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_transport_that_keeps_failing_is_started_less_and_less_often() {
+    let (handle, fake, _task) = started(&[1, 2]).await;
+    fake.log();
+    fake.with(|w| (w.failure, w.fails_again) = (Some("broken".into()), true));
+    fake.with(|w| w.links.relay_connected = true);
+    let mut pauses = vec![];
+    let mut last = Instant::now();
+    while pauses.len() < 9 {
+        assert!(
+            last.elapsed() < LONGEST_PAUSE * 2,
+            "no more after {pauses:?}"
+        );
+        ticks(1).await;
+        if !starts(&fake).is_empty() {
+            pauses.push(last.elapsed().as_secs());
+            last = Instant::now();
+        }
+    }
+    // They are noticed at a tick, and the pauses are counted from then
+    assert_eq!(pauses, [5, 15, 25, 45, 85, 165, 305, 305, 305]);
+
+    // Everything else goes on until then
+    ticks(1).await;
+    let status = handle.status().await.unwrap().unwrap();
+    assert_eq!(status.problems, ["the transport failed: broken"]);
+    assert!(status.relay_connected, "some of it may still work");
+    fake.with(|w| w.disturbed = true);
+    ticks(1).await;
+    assert_eq!(fake.log(), ["system 100.64.1.1"]);
+    fake.fail(&["links"]);
+    ticks(1).await;
+    let status = handle.status().await.unwrap().unwrap();
+    assert!(!status.relay_connected, "no old news");
+
+    // The same request changes nothing, another one may help
+    fake.fail(&[]);
+    request(&handle, 1, &[1, 2]).await.unwrap();
+    assert!(fake.log().is_empty());
+    fake.with(|w| w.fails_again = false);
+    let problems = request(&handle, 1, &[1, 3]).await.unwrap();
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(starts(&fake).len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn failures_far_apart_do_not_count_together() {
+    let (handle, fake, _task) = started(&[1, 2]).await;
+    for (pause, restarts) in [(1, 1), (1, 0), (2, 1), (125, 1)] {
+        ticks(pause).await;
+        fake.log();
+        fake.with(|w| w.failure = Some("broken".into()));
+        handle.wake(Trigger::LinksChanged);
+        settle().await;
+        assert_eq!(starts(&fake).len(), restarts, "after {pause} ticks");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_restart_that_does_not_work_is_tried_less_and_less_often() {
+    let (handle, fake, _task) = started(&[1, 2]).await;
+    fake.log();
+    fake.with(|w| w.failure = Some("broken".into()));
+    fake.fail(&["start"]);
+    handle.wake(Trigger::LinksChanged);
+    settle().await;
+    let status = handle.status().await.unwrap().unwrap();
+    assert_eq!(status.problems, ["can't start the tunnel: start failed"]);
+    assert_eq!(status.tunnel, None);
+    assert_eq!(starts(&fake), ["2"]);
+    ticks(1).await;
+    let status = handle.status().await.unwrap().unwrap();
+    assert_eq!(status.problems, ["can't start the tunnel: start failed"]);
+    assert!(fake.log().is_empty(), "too early");
+    ticks(1).await;
+    assert_eq!(starts(&fake), ["3"]);
+    ticks(3).await;
+    assert!(fake.log().is_empty(), "twice as long");
+    fake.fail(&[]);
+    ticks(1).await;
+    assert_eq!(starts(&fake), ["4"]);
+    let status = handle.status().await.unwrap().unwrap();
+    assert!(status.problems.is_empty());
+
+    // Leaving and joining begins without a pause
+    fake.with(|w| w.failure = Some("broken".into()));
+    ticks(1).await;
+    assert!(fake.log().is_empty());
+    handle.forget().await.unwrap();
+    request(&handle, 1, &[1, 2]).await.unwrap();
+    assert_eq!(starts(&fake), ["5"]);
 }
 
 #[tokio::test(start_paused = true)]

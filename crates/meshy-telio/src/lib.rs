@@ -75,6 +75,19 @@ impl Telio {
         Ok(Self { jobs })
     }
 
+    /// Returns what ends libtelio's relay task, as an error inside of it would, to test what
+    /// follows. Without a new start, the device would never be on the relay again.
+    #[cfg(debug_assertions)]
+    pub fn breaker(&self) -> impl Fn() + Send + Sync + 'static {
+        let jobs = self.jobs.clone();
+        move || {
+            let _ = jobs.send(Box::new(|w| {
+                let broken = w.device().map(|d| d.fail_relay());
+                debug!(?broken, "broke libtelio on purpose");
+            }));
+        }
+    }
+
     async fn call<R: Send + 'static>(
         &self,
         job: impl FnOnce(&mut Worker) -> R + Send + 'static,
@@ -134,6 +147,11 @@ impl Transport for Telio {
     async fn network_changed(&mut self) -> Result<(), Cause> {
         self.call(|w| Ok(w.device()?.notify_network_change()?))
             .await?
+    }
+
+    async fn failure(&mut self) -> Option<String> {
+        let failure = self.call(|w| w.device.as_ref()?.failure()).await;
+        failure.unwrap_or_else(|e| Some(e.to_string()))
     }
 
     async fn stop(&mut self) {
@@ -228,45 +246,125 @@ mod tests {
         }
     }
 
+    const ONE: &str = "192.168.50.0/24";
+    const TWO: &str = "192.168.60.0/24";
+
+    /// A mesh with up to two peers, by the networks of each
+    struct Keys([SecretKey; 3]);
+
+    impl Keys {
+        fn new() -> Self {
+            Self([(); 3].map(|()| SecretKey::generate().unwrap()))
+        }
+
+        fn mesh(&self, networks: &[&[&str]]) -> Mesh {
+            let [us, a, b] = &self.0;
+            Mesh {
+                node: node(1, us),
+                peers: [(2, a), (3, b)]
+                    .into_iter()
+                    .zip(networks)
+                    .map(|((n, key), networks)| MeshPeer {
+                        node: node(n, key),
+                        direct: Direct::Busy,
+                        networks: networks.iter().map(|n| n.parse().unwrap()).collect(),
+                    })
+                    .collect(),
+                relays: vec![],
+                gateway_to: vec![],
+            }
+        }
+
+        async fn start(&self, telio: &mut Telio, interface: &str) {
+            let features = Settings::default().features();
+            let tunnel = Tunnel::Neptun(interface.into());
+            telio.start(&self.0[0], &features, tunnel).await.unwrap();
+        }
+    }
+
     /// See doc/past_bugs/moved-networks.md
     #[tokio::test]
     async fn networks_can_move_to_other_peers() {
-        let [us, a, b] = [(); 3].map(|()| SecretKey::generate().unwrap());
-        // The networks of each peer. With only one entry, the second one is no peer
-        let mesh = |networks: &[&[&str]]| Mesh {
-            node: node(1, &us),
-            peers: [(2, &a), (3, &b)]
-                .into_iter()
-                .zip(networks)
-                .map(|((n, key), networks)| MeshPeer {
-                    node: node(n, key),
-                    direct: Direct::Busy,
-                    networks: networks.iter().map(|n| n.parse().unwrap()).collect(),
-                })
-                .collect(),
-            relays: vec![],
-            gateway_to: vec![],
-        };
-
+        let keys = Keys::new();
         let mut telio = Telio::new(|| {}, None).unwrap();
-        let features = Settings::default().features();
-        let tunnel = Tunnel::Neptun("swap0".into());
-        telio.start(&us, &features, tunnel).await.unwrap();
-        let (one, two) = ("192.168.50.0/24", "192.168.60.0/24");
+        keys.start(&mut telio, "swap0").await;
         let steps: [&[&[&str]]; 5] = [
-            &[&[one, two]],
+            &[&[ONE, TWO]],
             // libtelio adds new peers before it changes others
-            &[&[one], &[two]],
+            &[&[ONE], &[TWO]],
             // Exchanging them fails in every order
-            &[&[two], &[one]],
-            &[&[], &[one, two]],
-            &[&[one, two]],
+            &[&[TWO], &[ONE]],
+            &[&[], &[ONE, TWO]],
+            &[&[ONE, TWO]],
         ];
         for networks in steps {
-            telio.apply(&mesh(networks)).await.unwrap();
+            telio.apply(&keys.mesh(networks)).await.unwrap();
             let peers = telio.links().await.unwrap().peers;
             assert_eq!(peers.len(), networks.len());
         }
+        telio.stop().await;
+    }
+
+    /// With an error that really happened, see doc/past_bugs/moved-networks.md
+    #[tokio::test]
+    async fn the_end_of_a_task_is_noticed_and_a_new_start_helps() {
+        let keys = Keys::new();
+        let (tell, told) = mpsc::channel();
+        let on_change = move || {
+            let _ = tell.send(());
+        };
+        let mut telio = Telio::new(on_change, None).unwrap();
+        keys.start(&mut telio, "end0").await;
+        telio.apply(&keys.mesh(&[&[ONE], &[TWO]])).await.unwrap();
+        assert_eq!(telio.failure().await, None);
+
+        // Not by `apply`, which prevents it
+        let exchanged = convert::config(&keys.mesh(&[&[TWO], &[ONE]]));
+        let result = telio.call(move |w| w.device().unwrap().set_config(&Some(exchanged)));
+        assert!(result.await.unwrap().is_err());
+        let failure = loop {
+            // Each change of a connection tells as well
+            told.recv_timeout(Duration::from_secs(5)).unwrap();
+            if let Some(failure) = telio.failure().await {
+                break failure;
+            }
+        };
+        assert!(failure.starts_with("Task Wg ended"), "{failure}");
+        assert!(failure.contains("DuplicateAllowedIPs"), "{failure}");
+        assert!(telio.links().await.is_err());
+
+        telio.stop().await;
+        assert_eq!(telio.failure().await, None);
+        keys.start(&mut telio, "end0").await;
+        telio.apply(&keys.mesh(&[&[TWO], &[ONE]])).await.unwrap();
+        assert_eq!(telio.links().await.unwrap().peers.len(), 2);
+        assert_eq!(telio.failure().await, None);
+
+        telio.breaker()();
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let failure = telio.failure().await.unwrap();
+        assert!(failure.starts_with("Task DerpRelay ended"), "{failure}");
+        telio.stop().await;
+    }
+
+    /// We never turn the mesh off while libtelio runs, but it stops most of its tasks then,
+    /// one after the other
+    #[tokio::test]
+    async fn turning_the_mesh_off_and_on_is_no_failure() {
+        let keys = Keys::new();
+        let mut telio = Telio::new(|| {}, None).unwrap();
+        keys.start(&mut telio, "off0").await;
+        let mesh = keys.mesh(&[&[ONE], &[TWO]]);
+        for _ in 0..20 {
+            telio.apply(&mesh).await.unwrap();
+            let off = telio.call(|w| w.device().unwrap().set_config(&None));
+            off.await.unwrap().unwrap();
+        }
+        telio.apply(&mesh).await.unwrap();
+        // Failures count after a second
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(telio.failure().await, None);
+        assert_eq!(telio.links().await.unwrap().peers.len(), 2);
         telio.stop().await;
     }
 }
