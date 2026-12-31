@@ -123,6 +123,8 @@ Don't run `meshyd` on a device where the NordVPN app is running. Both use the ad
 
 You need Android 9 or newer. Install the file `little-meshy_*.apk` from the release. Then scan the QR code of an invite with the camera, or paste the code of the invite in the app.
 
+If little-meshy was on before the phone restarted, it turns itself on again when you unlock the phone for the first time.
+
 If another app stops working while little-meshy is on, add it to "Apps without the mesh" in the little-meshy app.
 
 ### 4. Turn on what you need

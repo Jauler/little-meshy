@@ -264,11 +264,31 @@ class Phone(Node):
         extras = "".join(f" --es {k} {v}" for k, v in extras.items())
         self.run(f"am start -n {self.APP}/lt.meshy.app.DebugActivity --es do {what}{extras}")
 
-    def boot(self):
+    def wait_until_booted(self):
         booted = lambda: "1" in self.run("getprop sys.boot_completed", check=False).stdout
         wait_until(booted, 120, "the phone starts")
         online = lambda: self.run("ip route get 10.77.0.2", check=False).returncode == 0
         wait_until(online, 30, "the phone is online")
+
+    def reboot(self):
+        """Only the phone, as its container and the emulator keep running"""
+        this = lambda: self.run("cat /proc/sys/kernel/random/boot_id", check=False).stdout.strip()
+        before = this()
+        self.adb("reboot")
+        wait_until(lambda: this() not in ("", before), 120, "the phone starts again")
+        self.wait_until_booted()
+
+    def update(self):
+        """To the same version, which stops the app like any other update"""
+        self.adb("install", "-r", "/apk/app-debug.apk")
+
+    def asked_to_start(self):
+        """What the app logged when Android last asked it. Empty after a reboot, until then."""
+        lines = self.run("logcat -d -v epoch -s meshy:I", check=False).stdout.splitlines()
+        return next((line for line in reversed(lines) if ", next=" in line), "")
+
+    def boot(self):
+        self.wait_until_booted()
         # The app has to work without them. Some versions of Android come without.
         services = "com.google.android.gms"
         if self.has_app(services):

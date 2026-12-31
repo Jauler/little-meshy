@@ -195,6 +195,12 @@ uses another version, a folder in the `system-images` of the SDK.
   The image for Android 11 also has Android Auto, so its default is tested too.
 - After a tunnel was replaced, the interface of the first one stays until little-meshy is turned
   off. Android routes nothing to it. So look at the newest one (`Phone.tunnel`).
+- **Restarting the phone** (`Phone.reboot`) works in the container: only Android restarts, the
+  emulator keeps running and keeps the phone's data. `Phone.update` installs the same version
+  again, which stops the app like any update. `Phone.asked_to_start` has what the app decided.
+- Not in the tests, tried by hand on 2026-12-31 with Android 11 and 16: starting without a network,
+  a phone with a PIN (`locksettings set-pin 1111`), and the update from a version that remembered
+  nothing. For another VPN, our release build is good enough, as it has a different name.
 - Installing an app that is left out again, which changes its uid, was tried by hand on 2026-12-31.
 - Keep a reference to the `ParcelFileDescriptor` of the tunnel for as long as it's used.
   Otherwise the garbage collector closes it, and the tunnel disappears. We avoid this by
