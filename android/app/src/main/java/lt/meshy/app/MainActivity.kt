@@ -30,7 +30,7 @@ import uniffi.meshy_android.join
 import uniffi.meshy_android.leave
 import uniffi.meshy_android.membership
 
-/** The only screen: joining a network, then on and off, and the status. */
+/** Joining a network, then on and off, and the status. */
 class MainActivity : Activity() {
     private enum class Look(val word: String, val color: Int, val links: Links) {
         ALONE("Join your network", R.color.off, Links.NONE),
@@ -47,6 +47,7 @@ class MainActivity : Activity() {
         val hub: String,
         val detail: String,
         val settings: String,
+        val leftOut: Int = 0,
         val receivesFiles: Boolean = false,
     )
 
@@ -75,6 +76,9 @@ class MainActivity : Activity() {
         // A click and not a change, so that show() can set the switch
         power.setOnClickListener { if (power.isChecked) turnOn() else turnOff() }
         findViewById<View>(R.id.refresh).setOnClickListener { refreshSettings() }
+        findViewById<View>(R.id.left_out).setOnClickListener {
+            startActivity(Intent(this, AppsActivity::class.java))
+        }
         findViewById<View>(R.id.leave).setOnClickListener { confirmLeave() }
         findViewById<View>(R.id.report).setOnClickListener { reportProblem() }
         joinButton.setOnClickListener { confirmJoin(invite.text.toString()) }
@@ -149,16 +153,20 @@ class MainActivity : Activity() {
             return Shown(Look.ALONE, "", e.reason, "")
         } ?: return Shown(Look.ALONE, "", HOW_TO_JOIN, "")
         val hub = network.url.removePrefix("https://")
+        val leftOut = LeftOut(this).installed().size
         val address = network.ip?.let { "This phone is $it" }.orEmpty()
         if (!MeshVpnService.isOn) {
             val detail = MeshVpnService.lastError?.sentence() ?: address
-            return Shown(Look.OFF, hub, detail, "Also happens when you turn it on")
+            return Shown(Look.OFF, hub, detail, "Also happens when you turn it on", leftOut)
         }
         // Nothing yet while it starts
         val overview = MeshVpnService.overview()
         val look = if (overview?.connected == true) Look.CONNECTED else Look.CONNECTING
         val problems = overview?.problems.orEmpty().joinToString("\n") { it.sentence() }
-        return Shown(look, hub, problems.ifEmpty { address }, updated(overview), overview?.receivesFiles == true)
+        return Shown(
+            look, hub, problems.ifEmpty { address }, updated(overview), leftOut,
+            receivesFiles = overview?.receivesFiles == true,
+        )
     }
 
     private fun updated(overview: Overview?): String {
@@ -195,6 +203,11 @@ class MainActivity : Activity() {
         power.thumbTintList = ColorStateList.valueOf(if (look.isOn) ground else ink)
         findViewById<View>(R.id.refresh).isEnabled = look.isOn
         settings.text = now.settings
+        findViewById<TextView>(R.id.left_out_count).text = when (now.leftOut) {
+            0 -> "None"
+            1 -> "1 app"
+            else -> "${now.leftOut} apps"
+        }
         showBarIcons(darkOnTop = !look.isOn)
         if (now.receivesFiles && !askedForNotifications) {
             askedForNotifications = true

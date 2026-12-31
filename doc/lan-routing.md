@@ -163,6 +163,9 @@ An app can't change that routes of a VPN come before those of the Wi-Fi. A phone
 goes through the gateway, and not at all while that is off. Each change of the routes needs a new
 tunnel, which briefly interrupts connections.
 
+[Apps without the mesh](architecture.md#android-decisions) don't use these routes, so they don't
+reach LANs behind devices. At home, they still reach the phone's own Wi-Fi.
+
 ## On the gateway
 
 Everything is in `crates/meshyd/src/linux/gateway.rs`, and only there while an entry names the

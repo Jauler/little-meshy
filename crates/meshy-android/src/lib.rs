@@ -29,7 +29,7 @@ use tracing::{debug, warn};
 
 use crate::clipboard::Phone;
 use crate::files::PhoneStorage;
-use os::Android;
+use os::{Android, LeftOut};
 
 pub use crate::files::{Downloads, FileSender, Receiving, Sending};
 
@@ -66,12 +66,22 @@ pub struct Route {
     pub prefix: u8,
 }
 
+/// An app that doesn't use the tunnel
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, uniffi::Record)]
+pub struct App {
+    /// Of its package
+    pub name: String,
+    /// What Android remembers instead of the name. Installing the app again changes it.
+    pub uid: i32,
+}
+
 /// Everything about the tunnel that `VpnService.Builder` has to know
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct TunnelSettings {
     pub address: String,
     pub routes: Vec<Route>,
     pub mtu: u32,
+    pub left_out: Vec<App>,
 }
 
 /// What the app does for us
@@ -346,18 +356,20 @@ pub struct MeshNode {
     engine: Handle,
     session: Arc<Session>,
     clipboard: Phone,
+    left_out: LeftOut,
     /// Taken when stopping
     running: Mutex<Option<(Runtime, JoinHandle<()>)>>,
 }
 
 #[uniffi::export]
 impl MeshNode {
-    /// Without `downloads` it can't receive files
+    /// Without `downloads` it can't receive files. `left_out` is as in [`Self::leave_out`].
     #[uniffi::constructor]
     pub fn start(
         folder: String,
         platform: Arc<dyn Platform>,
         downloads: Option<Arc<dyn Downloads>>,
+        left_out: Vec<App>,
     ) -> Result<Arc<Self>, MeshError> {
         let state = State::new(folder);
         if state.membership().map_err(MeshError::new)?.is_none() {
@@ -375,7 +387,10 @@ impl MeshNode {
         .map_err(MeshError::new)?;
         #[cfg(debug_assertions)]
         testing::prepare(&telio);
-        let task = runtime.spawn(engine::run(inbox, telio, Android::new(platform.clone())));
+        let apps = LeftOut::default();
+        apps.set(left_out);
+        let android = Android::new(platform.clone(), apps.clone());
+        let task = runtime.spawn(engine::run(inbox, telio, android));
         let outside = Arc::new(move |socket: BorrowedFd<'_>| {
             // It says so itself when it fails, and mostly the connection works anyway
             let _ = for_hub.make_external(socket.as_raw_fd());
@@ -388,6 +403,7 @@ impl MeshNode {
             engine,
             session: Arc::new(session.map_err(MeshError::new)?),
             clipboard,
+            left_out: apps,
             running: Mutex::new(Some((runtime, task))),
         }))
     }
@@ -395,6 +411,14 @@ impl MeshNode {
     /// Asks the hub for changes now
     pub fn refresh(&self) {
         self.session.refresh();
+    }
+
+    /// Keeps these apps out of the tunnel, and all others in it. Doesn't block, and works without
+    /// the hub. A change briefly interrupts connections.
+    pub fn leave_out(&self, apps: Vec<App>) {
+        debug!(?apps, "apps to leave out");
+        self.left_out.set(apps);
+        self.engine.wake(Trigger::OsChanged);
     }
 
     /// Reports a problem that the user noticed. Blocks until it's sent, or for half a minute.

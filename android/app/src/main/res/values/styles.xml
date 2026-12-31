@@ -5,6 +5,16 @@
         <item name="android:windowBackground">@color/page</item>
     </style>
 
+    <!-- Without anything behind the bars -->
+    <style name="Page" parent="App">
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+
+    <style name="SmallSwitch">
+        <item name="android:colorControlActivated">@color/launcher_background</item>
+    </style>
+
     <!-- A question at the bottom of the screen, near the thumb -->
     <style name="Sheet" parent="@android:style/Theme.DeviceDefault.Light.Dialog.NoActionBar">
         <item name="android:windowBackground">@android:color/transparent</item>

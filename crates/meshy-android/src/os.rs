@@ -2,22 +2,41 @@
 
 use std::net::Ipv4Addr;
 use std::os::fd::{FromRawFd, OwnedFd};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use meshy_core::os::{Applied, Networks, Os, OsState};
 use meshy_core::Cause;
 use meshy_telio::Tunnel;
 use tracing::debug;
 
-use crate::{Platform, Route, TunnelSettings};
+use crate::{App, Platform, Route, TunnelSettings};
+
+/// The apps that don't use the tunnel. They can change at any time.
+#[derive(Clone, Default)]
+pub struct LeftOut(Arc<Mutex<Vec<App>>>);
+
+impl LeftOut {
+    /// In a fixed order, as another one would look like a change
+    pub fn set(&self, mut apps: Vec<App>) {
+        apps.sort();
+        apps.dedup();
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = apps;
+    }
+
+    fn get(&self) -> Vec<App> {
+        let apps = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        apps.clone()
+    }
+}
 
 pub struct Android {
     platform: Arc<dyn Platform>,
+    left_out: LeftOut,
     /// What the current tunnel was made with. Android doesn't let anything else change it.
     current: Option<TunnelSettings>,
 }
 
-fn settings(wanted: &OsState) -> TunnelSettings {
+fn settings(wanted: &OsState, left_out: &LeftOut) -> TunnelSettings {
     let route = |net: &ipnet::Ipv4Net| Route {
         address: Ipv4Addr::to_string(&net.network()),
         prefix: net.prefix_len(),
@@ -32,13 +51,15 @@ fn settings(wanted: &OsState) -> TunnelSettings {
             .map(route)
             .collect(),
         mtu: wanted.mtu,
+        left_out: left_out.get(),
     }
 }
 
 impl Android {
-    pub fn new(platform: Arc<dyn Platform>) -> Self {
+    pub fn new(platform: Arc<dyn Platform>, left_out: LeftOut) -> Self {
         Self {
             platform,
+            left_out,
             current: None,
         }
     }
@@ -48,7 +69,7 @@ impl Os for Android {
     type Tunnel = Tunnel;
 
     async fn open(&mut self, wanted: &OsState) -> Result<Tunnel, Cause> {
-        let settings = settings(wanted);
+        let settings = settings(wanted, &self.left_out);
         debug!(?settings, "asking VpnService for a tunnel");
         self.current = None;
         let tunnel = self.platform.open_tunnel(settings.clone())?;
@@ -58,7 +79,7 @@ impl Os for Android {
     }
 
     async fn apply(&mut self, wanted: &OsState) -> Result<Applied<Tunnel>, Cause> {
-        if self.current.as_ref() == Some(&settings(wanted)) {
+        if self.current.as_ref() == Some(&settings(wanted, &self.left_out)) {
             return Ok(Applied::Unchanged);
         }
         debug!(current = ?self.current, "the tunnel differs, replacing it");
@@ -122,7 +143,7 @@ mod tests {
     #[tokio::test]
     async fn the_tunnel_is_replaced_only_when_something_differs() {
         let fake = Arc::new(Fake::default());
-        let mut android = Android::new(fake.clone());
+        let mut android = Android::new(fake.clone(), LeftOut::default());
         android.open(&wanted(1)).await.unwrap();
         let same = android.apply(&wanted(1)).await.unwrap();
         assert!(matches!(same, Applied::Unchanged));
@@ -146,9 +167,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn other_apps_to_leave_out_need_a_new_tunnel() {
+        let app = |&(name, uid): &(&str, i32)| App {
+            name: name.into(),
+            uid,
+        };
+        let apps = |all: &[(&str, i32)]| all.iter().map(app).collect::<Vec<_>>();
+        let (bank, car) = (("bank", 2), ("car", 1));
+        let fake = Arc::new(Fake::default());
+        let left_out = LeftOut::default();
+        left_out.set(apps(&[car, bank]));
+        let mut android = Android::new(fake.clone(), left_out.clone());
+        android.open(&wanted(1)).await.unwrap();
+
+        left_out.set(apps(&[bank, car, bank]));
+        let same = android.apply(&wanted(1)).await.unwrap();
+        assert!(matches!(same, Applied::Unchanged));
+
+        let installed_again = ("bank", 3);
+        let others = [apps(&[bank]), apps(&[installed_again]), apps(&[])];
+        for other in &others {
+            left_out.set(other.clone());
+            let applied = android.apply(&wanted(1)).await.unwrap();
+            assert!(matches!(applied, Applied::NewTunnel(_)));
+            let again = android.apply(&wanted(1)).await.unwrap();
+            assert!(matches!(again, Applied::Unchanged));
+        }
+
+        let opened = fake.opened.lock().unwrap();
+        let lists: Vec<_> = opened.iter().map(|s| s.left_out.clone()).collect();
+        assert_eq!(lists[0], apps(&[bank, car]));
+        assert_eq!(lists[1..], others);
+    }
+
+    #[tokio::test]
     async fn a_refused_tunnel_is_tried_again() {
         let fake = Arc::new(Fake::default());
-        let mut android = Android::new(fake.clone());
+        let mut android = Android::new(fake.clone(), LeftOut::default());
         android.open(&wanted(1)).await.unwrap();
         *fake.refuse.lock().unwrap() = true;
         let error = android.apply(&wanted(2)).await.unwrap_err();

@@ -7,6 +7,14 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- The apps that can be left out of the mesh: those with an icon, and Android Auto -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <package android:name="com.google.android.projection.gearhead" />
+    </queries>
     <!-- No backup, because it would copy the private key -->
     <application
         android:allowBackup="false"
@@ -33,6 +41,11 @@
                 <data android:scheme="meshy" android:host="join" />
             </intent-filter>
         </activity>
+        <activity
+            android:name=".AppsActivity"
+            android:exported="false"
+            android:theme="@style/Page"
+            android:windowSoftInputMode="adjustResize" />
         <!-- In the task of the app that shares, and not in the list of recent ones -->
         <activity
             android:name=".ShareActivity"
