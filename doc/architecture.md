@@ -85,6 +85,14 @@ locks. Not obvious from the code:
 - **libtelio's features are part of the requested state.** It only takes them at the start,
   so different ones need a new tunnel, which interrupts connections. If libtelio refuses
   them, the engine goes back to the last ones that worked and says so in the status.
+- **A libtelio that can't go on is started again**, at once the first time. If it fails again, the
+  pauses are 10 s, 20 s and so on, up to 5 minutes: the same configuration may break it every
+  time, and each restart interrupts all connections. It counts from the start again after 10
+  minutes without a failure, or when the hub sends something different. During a pause the broken
+  one keeps running, since a device doesn't need all of its tasks to be reachable, and the status
+  names the problem. See [libtelio.md](libtelio.md#when-one-of-its-tasks-ends) for how it's noticed.
+- **On Android, a restart opens a new tunnel** through `VpnService`, as different features do. The
+  old one is closed first, so for a moment there is none.
 - **A panic ends the process** (`panic = "abort"`). A panic in a libtelio thread once left
   a daemon that kept retrying without a chance. A restart cleans up and works.
 

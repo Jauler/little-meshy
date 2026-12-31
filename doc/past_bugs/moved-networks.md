@@ -29,6 +29,7 @@ is still at another peer, it first applies the mesh without that network, then a
 **Learned:**
 
 - Any error that libtelio returns from inside of a task leaves that task dead. "Will try again"
-  doesn't help then, only a new start does.
+  doesn't help then, only a new start does. The engine does that by itself since then, see
+  [libtelio.md](../libtelio.md#when-one-of-its-tasks-ends).
 - With two peers, a wrong order comes up half of the time. A test that passed once says little
   about such code; exchanging two things covers both orders.

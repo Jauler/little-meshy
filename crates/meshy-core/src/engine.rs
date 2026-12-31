@@ -25,6 +25,13 @@ use crate::Cause;
 /// The safety net for changes that no event told us about
 pub const TICK: Duration = Duration::from_secs(5);
 
+/// The pause before a second restart of a transport that failed. Each further one is twice as
+/// long. What made it fail may still be there, and a restart interrupts all connections.
+const PAUSE: Duration = Duration::from_secs(10);
+const LONGEST_PAUSE: Duration = Duration::from_secs(300);
+/// After this time without a failure, the next one is taken as the first
+const STEADY: Duration = Duration::from_secs(600);
+
 /// What started a consolidation run
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Trigger {
@@ -167,7 +174,7 @@ impl Handle {
 }
 
 /// What was requested
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Wanted {
     key: SecretKey,
     mesh: Mesh,
@@ -195,7 +202,46 @@ struct Running {
     applied: Option<Mesh>,
     /// The device moved, and the transport hasn't been told successfully yet
     reconnect: bool,
+    /// The transport said that it can't work any more
+    failed: bool,
     links: Links,
+}
+
+/// When a transport that failed may start again
+#[derive(Default)]
+struct Restarts {
+    in_a_row: u32,
+    not_before: Option<Instant>,
+    /// Why it's necessary
+    problem: String,
+}
+
+impl Restarts {
+    fn is_recent(&self, now: Instant) -> bool {
+        let since = self.not_before.map(|t| now.saturating_duration_since(t));
+        since.is_some_and(|since| since < STEADY)
+    }
+
+    /// The transport failed, or couldn't be started again
+    fn failed(&mut self, problem: String, now: Instant) {
+        if !self.is_recent(now) {
+            self.in_a_row = 0;
+        }
+        let pause = match self.in_a_row {
+            0 => Duration::ZERO,
+            n => (PAUSE * 2u32.pow((n - 1).min(10))).min(LONGEST_PAUSE),
+        };
+        debug!(%problem, before = self.in_a_row, ?pause, "a restart is necessary");
+        self.in_a_row += 1;
+        self.not_before = Some(now + pause);
+        self.problem = problem;
+    }
+
+    /// The problem, while it's too early
+    fn waiting(&self, now: Instant) -> Option<String> {
+        let is_early = self.not_before.is_some_and(|t| now < t);
+        is_early.then(|| self.problem.clone())
+    }
 }
 
 struct Engine<T, O> {
@@ -207,6 +253,7 @@ struct Engine<T, O> {
     good: Option<Value>,
     refused: Option<Refused>,
     problems: Vec<String>,
+    restarts: Restarts,
     /// Outlives the transport, whose counters start over with it
     meter: Meter,
     seen: watch::Sender<Seen>,
@@ -226,6 +273,7 @@ where
         good: None,
         refused: None,
         problems: vec![],
+        restarts: Restarts::default(),
         meter: Meter::default(),
         seen: inbox.seen,
     };
@@ -244,7 +292,12 @@ where
                     warn!(?bad, "ignoring networks that aren't private");
                 }
                 debug!(mesh = ?wanted.mesh, "new network requested");
-                engine.wanted = Some(*wanted);
+                let wanted = Some(*wanted);
+                if engine.wanted != wanted {
+                    // This may be what helps
+                    engine.restarts = Restarts::default();
+                }
+                engine.wanted = wanted;
                 engine.consolidate(Trigger::Requested).await;
                 // Whoever asked may have gone
                 let _ = reply.send(engine.problems.clone());
@@ -254,6 +307,7 @@ where
                 engine.wanted = None;
                 engine.halt().await;
                 engine.problems.clear();
+                engine.restarts = Restarts::default();
                 engine.meter = Meter::default();
                 let _ = reply.send(());
             }
@@ -314,12 +368,28 @@ where
             debug!(%features);
             self.halt().await;
         }
+        self.check_transport().await;
+        let now = Instant::now();
+        if let Some(problem) = self.restarts.waiting(now) {
+            trace!("too early for another restart");
+            problems.push(problem);
+            if self.running.is_none() {
+                return;
+            }
+            // Some of it may still work, so it stays until then
+        }
         let os_state = OsState::for_mesh(&wanted.mesh);
         let mut running = match self.running.take() {
             Some(running) => running,
             None => match self.launch(wanted, &os_state).await {
                 Ok(running) => running,
-                Err(e) => return problems.push(format!("can't start the tunnel: {e}")),
+                Err(e) => {
+                    let problem = format!("can't start the tunnel: {e}");
+                    if self.restarts.is_recent(now) {
+                        self.restarts.failed(problem.clone(), Instant::now());
+                    }
+                    return problems.push(problem);
+                }
             },
         };
         if let Some(Refused { reason, .. }) = self.refused_of(wanted) {
@@ -353,8 +423,32 @@ where
         }
         if let Err(e) = self.refresh_links(&mut running).await {
             problems.push(format!("can't read the connections: {e}"));
+            if running.failed {
+                trace!("the transport failed, so there are none");
+                self.changed_links(&mut running, Links::default());
+            }
         }
         self.running = Some(running);
+    }
+
+    /// Stops a transport that can't work any more, unless that has to wait
+    async fn check_transport(&mut self) {
+        let Some(running) = &mut self.running else {
+            return;
+        };
+        let Some(failure) = self.transport.failure().await else {
+            return;
+        };
+        let now = Instant::now();
+        if !running.failed {
+            running.failed = true;
+            let problem = format!("the transport failed: {failure}");
+            self.restarts.failed(problem, now);
+        }
+        if self.restarts.waiting(now).is_none() {
+            warn!(%failure, "the transport failed, starting it again");
+            self.halt().await;
+        }
     }
 
     fn refused_of(&self, wanted: &Wanted) -> Option<&Refused> {
@@ -424,6 +518,7 @@ where
             features: features.clone(),
             applied: None,
             reconnect: false,
+            failed: false,
             links: Links::default(),
         })
     }
@@ -530,9 +625,13 @@ where
             let quiet = quiet.filter(|p| !always.contains(&p.key));
             quiet.for_each(|p| p.link = Link::Idle);
         }
+        self.changed_links(running, links);
+        Ok(())
+    }
+
+    fn changed_links(&self, running: &mut Running, links: Links) {
         if links == running.links {
-            trace!("connections unchanged");
-            return Ok(());
+            return trace!("connections unchanged");
         }
         if links.relay_connected != running.links.relay_connected {
             info!(
@@ -553,7 +652,6 @@ where
         }
         self.seen.send_modify(|seen| seen.links = links.clone());
         running.links = links;
-        Ok(())
     }
 }
 

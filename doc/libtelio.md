@@ -51,6 +51,7 @@ On the `meshy` branch. All could go upstream.
 | Ping from the address that is tested | Others were told to use addresses they can't reach, see [past_bugs](past_bugs/unreachable-addresses.md). Linux and Android only |
 | Keep private and preshared keys out of the log | Written at debug level: to WireGuard in every build, from it in debug builds. `Hidden` still shows names and addresses in debug builds |
 | Tell the bytes exchanged with each peer | For the hub's web page, see [hub.md](hub.md#traffic-and-paths). Only adds `Device::peer_traffic` |
+| Report tasks that end with an error | See [below](#when-one-of-its-tasks-ends). Adds `set_failure_hook` to telio-task and `Device::failure` |
 | Send all STUN requests through WireGuard | See [stun.md](stun.md). Off unless `stun_ping_port` is set |
 
 Push `libtelio/` before this repo, or every job on GitHub fails at the checkout. Pushing this
@@ -58,6 +59,34 @@ repo with `git push --recurse-submodules=check` refuses when its commit isn't th
 
 Its unit tests for changed crates: `./dev run` with `cargo test -p telio-core -p telio-task
 -p telio-traversal -p telio-model -p telio-proxy -p telio-wg --lib` inside `libtelio/`.
+
+## When one of its tasks ends
+
+Most modules are a `Task` of telio-task. Any error returned inside of one, also from a call to
+it, ends it for good: nothing starts it again, and all later calls fail with "Failed to execute".
+libtelio said nothing about it. Now (our patch):
+
+1. `Task::start` waits 1 s whether somebody stops the task. libtelio stops parts that need each
+   other one after the other, so one of them may fail just before its turn. That also happens
+   while the device keeps running, when the mesh is turned off (we never do that).
+2. If not, it logs the task and its error at `error`, which causes a [report](reports.md), and
+   calls the hook of its thread. Each `Device` has a tokio runtime of its own and sets the hook on
+   all of its threads, so no module had to change, and two devices can't mix up their failures.
+3. The hook stores the error for `Device::failure`, and sends an event with `ErrorLevel::Critical`,
+   which by libtelio's README means that it has to be started again.
+4. The event wakes our engine, which asks `Device::failure`. It doesn't rely on the event, as they
+   go through a queue of 256 and the oldest are dropped when it's full. Without the event, the
+   next tick finds it. The engine does the restart, because events come on libtelio's own thread.
+
+`wg.rs` had one critical event already, "Interface gone". Its task ends right after, so it needs
+nothing of its own.
+
+Not noticed, only known from reading the code:
+
+- helpers that are started with a plain `tokio::spawn` instead of a `Task`,
+- a task that hangs without ending.
+
+A panic ends the whole process, see [architecture.md](architecture.md#the-engine).
 
 ## Where things are
 

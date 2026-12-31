@@ -136,6 +136,13 @@ offers it with `test_services = true` in its settings, and the app in debug buil
 surprised to see it on the real hub's page for a phone with a debug build. It can be made to
 refuse its values and to crash.
 
+`break_libtelio` in `mesh.py` ends libtelio's relay task with an error, to test that libtelio is
+started again. Ending its main task or WireGuard's shows nothing on Linux: that removes the
+interface, and then `meshyd` starts everything again anyway (seen). Debug builds of `meshyd` do it
+on SIGUSR1, and the debug app when `DebugActivity` is asked to. It's behind
+`cfg(debug_assertions)`, so it isn't in release builds. There, the signal ends `meshyd` as it does
+any program.
+
 A test that restarts nodes ends by waiting until all are connected again. Otherwise the next
 one restarts nodes while others are still connecting to them.
 

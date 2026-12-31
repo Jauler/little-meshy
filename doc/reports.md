@@ -24,6 +24,8 @@ network, where the cause can be found later. Decided with the project owner in D
   the app how it ended, from Android 11 on. Being stopped to save memory isn't a crash.
 - **A line with level `error`,** each place in the code once a day. Not those of neptun: it also
   writes them for wrong packets, which anyone can send, and a peer that restarts does (seen in E2E).
+  All [tasks of libtelio that end](libtelio.md#when-one-of-its-tasks-ends) share one place, so a
+  different one on the same day causes no report of its own. It's only in the log.
 
 Automatic ones: one in 6 hours for the same cause and peer, 6 a day. That's kept in
 `limits.json`, or a device that keeps crashing would forget it each time.

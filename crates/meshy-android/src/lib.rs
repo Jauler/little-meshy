@@ -385,6 +385,8 @@ impl MeshNode {
             Some(protector as Arc<dyn Protector>),
         )
         .map_err(MeshError::new)?;
+        #[cfg(debug_assertions)]
+        testing::prepare(&telio);
         let apps = LeftOut::default();
         apps.set(left_out);
         let android = Android::new(platform.clone(), apps.clone());
@@ -539,6 +541,28 @@ impl MeshNode {
             warn!("the services and the engine didn't stop in time");
         }
         runtime.shutdown_background();
+    }
+}
+
+/// What only the debug app can do
+#[cfg(debug_assertions)]
+mod testing {
+    use super::*;
+
+    static BREAKER: Mutex<Option<Box<dyn Fn() + Send>>> = Mutex::new(None);
+
+    pub fn prepare(telio: &Telio) {
+        if let Ok(mut breaker) = BREAKER.lock() {
+            *breaker = Some(Box::new(telio.breaker()));
+        }
+    }
+
+    /// See `Telio::breaker`
+    #[uniffi::export]
+    pub fn break_transport() {
+        if let Some(break_it) = BREAKER.lock().ok().as_deref().and_then(Option::as_ref) {
+            break_it();
+        }
     }
 }
 
