@@ -118,6 +118,20 @@ async fn answer(session: &Session, asker: Asker, request: Request) -> Response {
     })
 }
 
+/// For the tests. In release builds, this signal ends the program, as it does by default.
+#[cfg(debug_assertions)]
+fn break_on_signal(telio: &Telio) -> std::io::Result<()> {
+    let mut asked = signal(SignalKind::user_defined1())?;
+    let break_it = telio.breaker();
+    tokio::spawn(async move {
+        while asked.recv().await.is_some() {
+            info!("asked to break libtelio by a signal");
+            break_it();
+        }
+    });
+    Ok(())
+}
+
 #[tokio::main]
 async fn run(args: Args, settings: Settings, reports: Reports) -> Result<(), Cause> {
     debug!(state = ?args.state, ?settings, "starting");
@@ -140,6 +154,8 @@ async fn run(args: Args, settings: Settings, reports: Reports) -> Result<(), Cau
     let (engine, inbox) = engine::queue();
     let handle = engine.clone();
     let telio = Telio::new(move || handle.wake(Trigger::LinksChanged), None)?;
+    #[cfg(debug_assertions)]
+    break_on_signal(&telio)?;
     let services = services(&settings, &args.socket);
     let handle = engine.clone();
     let linux = Linux::new(settings, move || handle.wake(Trigger::OsChanged))?;

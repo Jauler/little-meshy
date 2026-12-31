@@ -68,6 +68,14 @@ def test_it_recovers_when_the_network_was_gone(phone, mesh):
     assert_reachable(phone, mesh)
 
 
+def test_libtelio_is_started_again_when_a_task_ends(phone, mesh):
+    before = phone.tunnel()
+    assert before
+    phone.break_libtelio()
+    wait_until(lambda: phone.tunnel() not in (None, before), 20, "the phone has a new tunnel")
+    assert_reachable(phone, mesh)
+
+
 def test_changes_at_the_hub_arrive(phone, mesh, hub):
     mesh[3].run("meshy leave")
     phone.refresh()

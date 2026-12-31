@@ -230,6 +230,21 @@ def test_a_killed_daemon_recovers(mesh):
     assert "removing the interface that a crash left behind" in mesh[0].log()
 
 
+def test_libtelio_is_started_again_when_a_task_ends(mesh):
+    """The relay's, as nothing else would bring that back. Without WireGuard's, the interface is
+    gone, which meshyd notices anyway."""
+    for node in (mesh[0], mesh[2]):
+        before = node.tunnel()
+        assert before
+        node.break_libtelio()
+        wait_until(lambda: node.tunnel() not in (None, before), 20, f"{node} has a new tunnel")
+        wait_until(lambda: node.pings(mesh[1], 1), 30, f"{node} is connected again")
+        assert mesh[1].pings(node)
+        wait_until(lambda: node.status()["relay_connected"], 20, f"{node} is on the relay again")
+        assert node.status()["problems"] == []
+    wait_until(lambda: all_linked(mesh, "direct"), 60, "all are direct again")
+
+
 def test_stopping_leaves_nothing_behind(mesh):
     for node in (mesh[0], mesh[2]):
         node.stop()

@@ -55,6 +55,9 @@ pub trait Transport: Send + 'static {
     /// The device moved to another network, so connections have to be made again
     fn network_changed(&mut self) -> impl Future<Output = Result<(), Cause>> + Send;
 
+    /// Why a running transport can't work any more, if that's so. Only a new start helps then.
+    fn failure(&mut self) -> impl Future<Output = Option<String>> + Send;
+
     /// Also called after `start` failed
     fn stop(&mut self) -> impl Future<Output = ()> + Send;
 }

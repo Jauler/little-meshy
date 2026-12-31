@@ -233,6 +233,15 @@ class Node(Container):
         command = f"ping -c {count} -i 0.2 -W 2 {ip}"
         return self.run(command, check=False).returncode == 0
 
+    def tunnel(self):
+        """The number of its interface, a new one for each tunnel. None without one."""
+        lines = self.run("ip -o -4 addr show", check=False).stdout.splitlines()
+        return next((line.split(":")[0] for line in lines if f" {self.ip}/" in line), None)
+
+    def break_libtelio(self):
+        """Ends its relay task with an error. Only debug builds can do it."""
+        self.run("pkill -USR1 -x meshyd")
+
     def echo_contacts(self):
         """Where the echo service runs, as this node knows it: name of the node and port"""
         providers = (self.status() or {}).get("providers", [])
@@ -286,6 +295,9 @@ class Phone(Node):
     def stop(self):
         self.app("off")
         wait_until(lambda: not self.has_tunnel(), 15, "the tunnel is closed")
+
+    def break_libtelio(self):
+        self.app("break")
 
     def has_tunnel(self):
         return self.ip in self.run("ip -4 addr show", check=False).stdout

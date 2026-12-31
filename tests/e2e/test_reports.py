@@ -153,3 +153,15 @@ def test_a_flapping_path_is_reported_by_both_ends(collector, mesh):
     for node, peer in ((a, b), (b, a)):
         reported = lambda: [h["reason"]["peer"] for h, _ in collected(collector, node, "path")]
         wait_until(lambda: peer.name in reported(), 40, f"{node} reports it, {took}")
+
+
+def test_the_end_of_a_task_in_libtelio_is_reported(collector, mesh):
+    """Otherwise the restart would hide it. The last one, as paths may flap after a restart."""
+    node = mesh[0]
+    node.run(f"rm -f {LIMITS}")
+    errors = lambda: [h["reason"]["message"] for h, _ in collected(collector, node, "error")]
+    ended = lambda: [e for e in errors() if e.startswith("Task DerpRelay ended with an error")]
+    before = len(ended())  # from when an earlier test did the same
+    node.break_libtelio()
+    wait_until(lambda: len(ended()) > before, 60, "the report arrives")
+    wait_until(lambda: node.link(mesh[1]) == "direct" == mesh[1].link(node), 60, "it's back")

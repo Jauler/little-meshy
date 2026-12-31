@@ -13,11 +13,12 @@ import android.util.Log
 import java.io.File
 import kotlin.concurrent.thread
 import uniffi.meshy_android.MeshException
+import uniffi.meshy_android.breakTransport
 import uniffi.meshy_android.join
 
 /**
  * For tests. An activity, because Android doesn't let background apps start services.
- * `--es do on|off|join|status|share|cancel`
+ * `--es do on|off|join|status|share|cancel|break`
  */
 class DebugActivity : Activity() {
     override fun onCreate(saved: Bundle?) {
@@ -51,6 +52,7 @@ class DebugActivity : Activity() {
             // Presses the button in the notification, which changes too often for the test's tools
             "cancel" -> getSystemService(NotificationManager::class.java).activeNotifications
                 .firstNotNullOf { it.notification.actions?.firstOrNull() }.actionIntent.send()
+            "break" -> breakTransport()
             else -> Log.e("meshy", "unknown debug command $what")
         }
         finish()
