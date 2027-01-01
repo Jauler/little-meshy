@@ -461,7 +461,7 @@ async fn run(place: Arc<dyn Place>, mut context: Context) -> Result<(), Cause> {
     // Ends all of them when this function ends
     let mut tasks = JoinSet::new();
     if receive && can_ask {
-        // A phone does this when somebody starts to use it
+        // A phone doesn't, as that costs battery
         let shared = shared.clone();
         tasks.spawn(async { drop(shared.ask().await) }.in_current_span());
     }

@@ -44,6 +44,20 @@ What sends while idle:
 - **The relay connection:** TCP keepalives from both ends, and the relay's own messages.
 - **STUN:** every 25 s while any connected peer is relayed.
 
+**On a real phone**, a Pixel 8 with Android 17 and 0.5.0, from 2026-12-31 22:36 for 19 h 22 min,
+mostly on mobile data (`dumpsys batterystats`, the history and the app's report):
+
+- The phone used 2129 mAh. Android estimates 5.3 mAh for the app, which is probably too low: it
+  had 29 min of 8 h 20 min of modem time, 5.8%, which would be about 40 mAh.
+- 313 of 544 wakeups by packets from the modem were for the app, more than for any other.
+  4 to 12 per hour in quiet hours, as `derp_keepalive` of 600 s suggests.
+- About half of its wakeups, by modem and Wi-Fi, came in 16 series, 11 to 25 s apart and often 5 min
+  long. In the report's 2 hours, each unlock made the [clipboard](clipboard.md) ask the laptop. That
+  exchange was over 120 B/s, so the pair went direct for the 5 min of `idle_timeout_secs`. That the
+  earlier series had the same cause is inferred from their length and from the screen. The clipboard
+  doesn't ask any more since then. Any other short exchange still costs as much.
+- No switching between direct and relay seen from two other nodes.
+
 ## Recommended config
 
 libtelio features for **every** node, not only phones, since each node's keepalives wake

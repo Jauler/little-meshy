@@ -225,12 +225,13 @@ Android and Windows are heavy, so run one at a time on a development machine.
 Done by hand on 2026-12-29: a OnePlus 5 with Android 10 and `meshyd` in a container on a
 laptop, in the same Wi-Fi. Direct connection after 2 s, ping both ways without loss, also
 after the relay was stopped. The [clipboard](clipboard.md) was tried there on 2026-12-30.
+On 2026-12-31 with 0.5.0: turning on again after a restart (OnePlus 5) and after an app update
+(also a Samsung SM-T535 with Android 11), and Android Auto in a car, by the project owner.
 
 Still open:
 
-Android Auto, which needs a car: connecting while little-meshy is on, turning it on during a
-connection, and changing a route at the hub during one, as that replaces the tunnel. If it still
-fails, another app may have to be left out too, such as Google Play services.
+Android Auto during a connection, which needs a car: turning little-meshy on, and changing a
+route at the hub, as that replaces the tunnel. It's not known whether these were tried.
 
 Battery use, switching between Wi-Fi and mobile data, manufacturer restrictions on
 background apps, and Nord's relays and API.

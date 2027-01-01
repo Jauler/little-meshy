@@ -453,19 +453,6 @@ impl MeshNode {
         }))
     }
 
-    /// Call this when the screen goes off
-    pub fn put_away(&self) {
-        self.clipboard.put_away();
-    }
-
-    /// Call this when the user unlocks the phone. Doesn't block.
-    pub fn picked_up(&self) {
-        let clipboard = self.clipboard.clone();
-        if let Err(error) = self.spawn(async move { clipboard.catch_up().await }) {
-            debug!(%error, "can't look for new copies");
-        }
-    }
-
     /// Call this when the device moved to another network, because libtelio can't see it
     pub fn network_changed(&self) {
         self.engine.wake(Trigger::NetworkChanged);

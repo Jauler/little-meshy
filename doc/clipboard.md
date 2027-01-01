@@ -2,8 +2,8 @@
 
 Status: works between Linux devices and Android, in the E2E tests with sway and an emulated phone.
 Tried by hand on 2026-12-30 with a OnePlus 5 (Android 10) and a Pixel 8 (Android 17) in the same
-Wi-Fi: both directions, the tile, the screen off, forced deep sleep, and a copy missed while locked
-that came after unlocking. Not tested: KDE, and a night on battery.
+Wi-Fi: both directions, the tile, the screen off, and forced deep sleep. Not tested: KDE, and
+copies during a night on battery.
 
 | Part | Where | What it does |
 |---|---|---|
@@ -66,17 +66,18 @@ Made with the project owner in December 2026, unless something else is said.
   It opens an activity without a screen, because only that closes the panel, which would hide
   the notice.
 - **Copies can be missed while the phone sleeps,** as Android can block the app's network then
-  (see [battery.md](battery.md)). When the phone is unlocked, it asks the others once. That's a
-  small request to each Linux device.
+  (see [battery.md](battery.md)), and the sender doesn't try again. The tile gets them.
+- **Unlocking asks nobody.** Until 0.5.0 each unlock asked the Linux devices for the newest copy. On
+  a real phone that opened a direct connection each time, which stayed for 5 minutes and woke the
+  modem every 11 to 25 s, see [battery.md](battery.md#measured). Dropped by the project owner on
+  2027-01-01, as copies are sent right away anyway. If too many get lost: the sender could try again
+  when the phone is back.
 - **In forced deep sleep copies still arrived,** within 2 s, on Android 10 and on Android 17 on
   battery. The VPN is a foreground service, and those are exempt from the block. In a real night the
   processor may sleep as well, which wasn't tested.
 - **Notices need a visible activity** from Android 13 on. The app has no permission for notifications,
   and without it Android drops a toast unless the app is in front. So the activity behind "Send to
   my devices" and the tile can't be seen, but stays until its notice is shown, for at most 4 s.
-- **After unlocking, only what was copied since the screen went off counts.** The app can't see when
-  the user copies something on the phone itself, but that only happens while the screen is on.
-  So nothing they copied by hand is replaced by something older.
 - **Any app on the phone can open "Send to my devices"** with a text of its own, as with every entry in
   the share menu, and so put something on the other clipboards. Accepted, as it can't read
   anything, and the user sees the notice.

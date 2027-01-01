@@ -215,7 +215,15 @@ def test_the_phone_sends_what_is_shared_or_selected(desktops, handset):
             desktop.gets(f"from {action}")
 
 
-def test_the_phone_gets_what_it_missed_when_it_is_unlocked(desktops, handset, mesh):
+def tap_tile(handset):
+    tile = f"{handset.APP}/lt.meshy.app.ClipboardTile"
+    handset.run(f"cmd statusbar add-tile {tile}")
+    # Android starts it first
+    time.sleep(2)
+    handset.run(f"cmd statusbar click-tile {tile}")
+
+
+def test_the_tile_gets_what_the_phone_missed(desktops, handset, mesh):
     handset.run("input keyevent SLEEP")
     time.sleep(1)
     # As in deep sleep, when Android blocks its network
@@ -228,7 +236,11 @@ def test_the_phone_gets_what_it_missed_when_it_is_unlocked(desktops, handset, me
     wait_until(lambda: failed() > before, 60, "the sender gives up")
     mesh[0].run(f"iptables -D {block}")
     handset.run("input keyevent WAKEUP && wm dismiss-keyguard")
-    wait_until(lambda: handset.paste() == "missed", 40, "it's there")
+    # Unlocking doesn't ask for it, as that would cost battery each time
+    time.sleep(5)
+    assert handset.paste() != "missed"
+    tap_tile(handset)
+    wait_until(lambda: handset.paste() == "missed", 40, "the tile gets it")
 
 
 def test_the_tile_gets_what_does_not_come_by_itself(desktops, handset, mesh, hub):
@@ -237,9 +249,5 @@ def test_the_tile_gets_what_does_not_come_by_itself(desktops, handset, mesh, hub
     desktops[0].copy("by hand")
     desktops[1].gets("by hand")
     assert handset.paste() != "by hand"
-    tile = f"{handset.APP}/lt.meshy.app.ClipboardTile"
-    handset.run(f"cmd statusbar add-tile {tile}")
-    # Android starts it first
-    time.sleep(2)
-    handset.run(f"cmd statusbar click-tile {tile}")
+    tap_tile(handset)
     wait_until(lambda: handset.paste() == "by hand", 40, "the tile gets it")
