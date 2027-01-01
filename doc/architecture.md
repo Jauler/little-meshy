@@ -157,9 +157,15 @@ This is the one place where the layers don't separate cleanly:
   - It doesn't start after a **force stop**, until the app was opened again. Android saves that
     only after about 10 s, so a restart right after opening it doesn't count. Some manufacturers
     also stop apps from starting by themselves, unless that is allowed in their settings.
+  - **It can take 90 s after the unlock.** Android 10 delivers `BOOT_COMPLETED` to one receiver
+    after another and starts each app for it. On the OnePlus 5 with 92 installed apps ours was
+    number 166, and got it 89 s after the unlock; the relay was connected 1 s later (logcat,
+    2026-12-31). Not done, as the project owner is fine with the wait: `android:priority` in the
+    intent filter. An app with 999 was number 6 there. Not tested with ours, nor on newer Android.
   - Versions before 0.5.0 remembered nothing. At the update from one, Android still knows how
     important the app was when it was stopped, which tells whether the tunnel was open. Before
-    Android 11 it doesn't, so there it has to be turned on once more.
+    Android 11 it doesn't, so there it has to be turned on once more. The same if the app was
+    open on the screen, as that hides the tunnel's importance (seen on a tablet with Android 11).
 - libtelio can't see network changes on Android. The app reports them, but only when an
   IPv4 address changed (`NetworkTracker`), because reconnecting interrupts connections.
 - Backups are off, since they would copy the private key.
@@ -179,7 +185,8 @@ This is the one place where the layers don't separate cleanly:
     VPN is on: seen by the project owner with this app, and leaving it out helped with NordVPN's.
     It's `com.google.android.projection.gearhead`
     ([Exodus Privacy](https://reports.exodus-privacy.eu.org/en/reports/494710), which has it from
-    Google Play). With this app, that leaving it out is enough isn't tested yet.
+    Google Play). Leaving it out is enough with this app too: the project owner reported on
+    2026-12-31 that Android Auto works with 0.5.0.
   - Only what the person chose is saved (`LeftOut.kt`), so a default that was switched off stays
     off, and a new default would reach everyone else. Leaving the network keeps it.
   - **Another list needs a new tunnel**, as `VpnService` can't change one, and that briefly
