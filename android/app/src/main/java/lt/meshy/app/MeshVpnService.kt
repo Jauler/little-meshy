@@ -51,9 +51,6 @@ class MeshVpnService : VpnService(), Platform {
             addAction(Intent.ACTION_PACKAGE_REMOVED)
             addDataScheme("package")
         })
-        registerReceiver(screen, IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
-            addAction(Intent.ACTION_USER_PRESENT)
-        })
         current = this
     }
 
@@ -122,7 +119,6 @@ class MeshVpnService : VpnService(), Platform {
         current = null
         isOn = false
         connectivity.unregisterNetworkCallback(networkCallback)
-        unregisterReceiver(screen)
         unregisterReceiver(installs)
         worker.execute(::stopNode)
         worker.shutdown()
@@ -173,14 +169,6 @@ class MeshVpnService : VpnService(), Platform {
             val update = intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)
             Log.d(TAG, "${intent.action} $app, update=$update")
             if (!update) leaveOut()
-        }
-    }
-
-    /** Copies from other devices are missed while the phone sleeps */
-    private val screen = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            Log.d(TAG, "${intent.action}")
-            if (intent.action == Intent.ACTION_USER_PRESENT) node?.pickedUp() else node?.putAway()
         }
     }
 

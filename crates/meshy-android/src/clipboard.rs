@@ -4,7 +4,6 @@
 //! themselves, but are only sent when somebody taps something.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::SystemTime;
 
 use futures::future::{BoxFuture, FutureExt};
 use meshy_core::services::{Config, ServiceOption};
@@ -24,19 +23,10 @@ struct Inner {
     platform: Arc<dyn Platform>,
     /// While the service runs
     desk: Mutex<Option<Desk>>,
-    /// When the phone was put away, or connected
-    left: Mutex<SystemTime>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Whether it should replace what is on the clipboard. The app can't see when something is copied
-/// on the phone itself. But that only happens while it's in use, so anything that was copied
-/// elsewhere since then is newer.
-fn is_news(copied: SystemTime, left: SystemTime) -> bool {
-    copied > left
 }
 
 impl Phone {
@@ -44,7 +34,6 @@ impl Phone {
         Self(Arc::new(Inner {
             platform,
             desk: Mutex::default(),
-            left: Mutex::new(SystemTime::now()),
         }))
     }
 
@@ -58,21 +47,6 @@ impl Phone {
 
     pub async fn newest(&self) -> Result<Option<Copied>, Cause> {
         self.desk()?.ask().await
-    }
-
-    pub fn put_away(&self) {
-        *lock(&self.0.left) = SystemTime::now();
-    }
-
-    /// Gets what the phone missed while it slept, as Android blocks its network then
-    pub async fn catch_up(&self) {
-        let desk = lock(&self.0.desk).clone();
-        let Some(desk) = desk.filter(Desk::receives) else {
-            return debug!("not asking for copies, as this device doesn't want them by itself");
-        };
-        if let Err(error) = desk.ask().await {
-            debug!(%error, "can't ask for copies");
-        }
     }
 
     /// Runs until it's dropped with the service
@@ -94,10 +68,9 @@ impl Phone {
             let Some(copied) = copied.filter(|c| c.from.key != desk.own().key) else {
                 continue;
             };
-            let is_news = is_news(copied.at, *lock(&self.0.left));
             let receives = desk.receives();
-            debug!(?copied, is_news, receives, "a copy from another device");
-            if is_news && receives {
+            debug!(?copied, receives, "a copy from another device");
+            if receives {
                 self.0.platform.show_copied(copied.text.to_string());
             }
         }
@@ -116,18 +89,5 @@ impl Place for Phone {
     fn open(&self, _: &Config, desk: Desk) -> Result<BoxFuture<'static, Cause>, Cause> {
         *lock(&self.0.desk) = Some(desk.clone());
         Ok(self.clone().show(desk).boxed())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::Duration;
-
-    #[test]
-    fn only_what_was_copied_since_the_phone_was_put_away_replaces_its_clipboard() {
-        let left = SystemTime::now();
-        assert!(is_news(left + Duration::from_secs(5), left));
-        assert!(!is_news(left - Duration::from_secs(5), left));
     }
 }
