@@ -294,6 +294,10 @@ class Phone(Node):
         extras = "".join(f" --es {k} {v}" for k, v in extras.items())
         self.run(f"am start -n {self.APP}/lt.meshy.app.DebugActivity --es do {what}{extras}")
 
+    def private(self, command):
+        """In the app's own folder"""
+        return self.run(f"run-as {self.APP} {command}", check=False).stdout
+
     def wait_until_booted(self):
         booted = lambda: "1" in self.run("getprop sys.boot_completed", check=False).stdout
         wait_until(booted, 120, "the phone starts")
@@ -333,6 +337,11 @@ class Phone(Node):
     def join(self, hub):
         self.app("join", invite=hub.invite(self.name))
         wait_until(lambda: hub.member(self), 20, "the phone joins")
+        # By name from now on, which it has to find also when the mesh doesn't work
+        saved = "files/hub.json"
+        wait_until(lambda: "10.77" in self.private(f"cat {saved}"), 10, "the phone saved it")
+        self.private(f"sed -i s/10.77.0.2:/hub.test:/ {saved}")
+        assert "//hub.test:8080" in self.private(f"cat {saved}")
         self.joined(hub)
 
     def refresh(self):
@@ -350,6 +359,7 @@ class Phone(Node):
         self.app("break")
 
     def looks_up(self, name):
+        """Like an app. Ping says the address before it gets an answer."""
         said = self.run(f"ping -c 1 -W 1 {name}", check=False).stdout
         return said.split("(")[1].split(")")[0] if said.startswith("PING") else None
 

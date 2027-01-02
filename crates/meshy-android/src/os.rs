@@ -129,6 +129,10 @@ mod tests {
             true
         }
 
+        fn look_up(&self, _: String) -> Result<Vec<String>, MeshError> {
+            Ok(vec![])
+        }
+
         fn show_copied(&self, _: String) {}
     }
 

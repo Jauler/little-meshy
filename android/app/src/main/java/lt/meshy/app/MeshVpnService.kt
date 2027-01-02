@@ -13,6 +13,7 @@ import android.net.VpnService
 import android.os.Build
 import android.util.Log
 import java.net.Inet4Address
+import java.net.UnknownHostException
 import java.util.concurrent.Executors
 import uniffi.meshy_android.Copied
 import uniffi.meshy_android.Downloads
@@ -154,6 +155,29 @@ class MeshVpnService : VpnService(), Platform {
 
     // Both VpnService and Platform have this function
     override fun protect(socket: Int): Boolean = super<VpnService>.protect(socket)
+
+    /**
+     * Asks the DNS servers of the networks below the tunnel. Android lets the owner of a VPN do
+     * that, but not other apps.
+     */
+    override fun lookUp(host: String): List<String> {
+        @Suppress("DEPRECATION") // it's about now, and callbacks tell about changes
+        val outside = connectivity.allNetworks.mapNotNull { network ->
+            connectivity.getNetworkCapabilities(network)?.let { network to it }
+        }.filter { (_, can) ->
+            can.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                can.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        }.sortedByDescending { (_, can) ->
+            // Android has tried whether these reach the internet
+            can.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        }
+        for ((network, _) in outside) try {
+            return network.getAllByName(host).mapNotNull { it.hostAddress }
+        } catch (e: UnknownHostException) {
+            Log.d(TAG, "network $network doesn't find the hub: $e")
+        }
+        throw MeshException.Failed("no network of this phone knows $host")
+    }
 
     override fun showCopied(text: String) = setClipboard(text)
 

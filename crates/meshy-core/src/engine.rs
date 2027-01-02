@@ -17,7 +17,7 @@ use tracing::{debug, debug_span, info, trace, warn, Instrument};
 use crate::config::{Direct, Mesh};
 use crate::keys::SecretKey;
 use crate::os::{Applied, Os, OsState};
-use crate::settings::Settings;
+use crate::settings::{problem_of_domain, Settings};
 use crate::status::{Link, PeerStatus, Status};
 use crate::traffic::{Meter, Traffic};
 use crate::transport::{Links, Names, Transport};
@@ -532,9 +532,14 @@ where
 
     fn names(wanted: &Wanted, features: &Value) -> Option<Names> {
         let servers = wanted.dns_servers.as_ref()?;
+        let domain = features["dns"]["tld"].as_str()?;
+        // The hub refuses them, but without that, the mesh would be lost together with the names
+        if problem_of_domain(domain).is_some() {
+            return None;
+        }
         let upstream = if O::ALL_LOOKUPS { &servers[..] } else { &[] };
         Some(Names {
-            domain: features["dns"]["tld"].as_str()?.to_owned(),
+            domain: domain.to_owned(),
             upstream: upstream.to_vec(),
         })
     }

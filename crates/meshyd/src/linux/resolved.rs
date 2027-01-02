@@ -18,6 +18,8 @@ const CHECK_EVERY: Duration = Duration::from_secs(30);
 /// resolvectl itself waits much longer, and everything else would wait with it
 const TIMEOUT: Duration = Duration::from_secs(3);
 
+const NOT_ASKED: &str = "this computer doesn't ask systemd-resolved, see /etc/resolv.conf";
+
 pub struct Resolved {
     interface: String,
     last: Option<Last>,
@@ -28,6 +30,8 @@ struct Last {
     index: u32,
     wanted: Option<NameServer>,
     at: Instant,
+    /// Whether it was told, which has to be taken back
+    told: bool,
     problem: Option<String>,
 }
 
@@ -47,6 +51,23 @@ fn answer(output: &str) -> &str {
     output.split_once("): ").map_or("", |(_, value)| value)
 }
 
+/// Whether programs ask systemd-resolved, by what /etc/nsswitch.conf and /etc/resolv.conf say. It
+/// may run without being asked. Only the first server counts, as the others are for when that one
+/// doesn't answer.
+fn is_asked(nsswitch: &str, resolv_conf: &str) -> bool {
+    let words = |line: &str| -> Vec<String> {
+        let line = line.split('#').next().unwrap_or_default();
+        line.split_whitespace().map(Into::into).collect()
+    };
+    let by_libc = nsswitch.lines().map(words).any(|line| {
+        line.first().is_some_and(|w| w == "hosts:") && line.iter().any(|w| w == "resolve")
+    });
+    let mut servers = resolv_conf.lines().map(words);
+    let server = servers.find(|line| line.first().is_some_and(|w| w == "nameserver"));
+    let server = server.and_then(|line| line.into_iter().nth(1));
+    by_libc || matches!(server.as_deref(), Some("127.0.0.53" | "127.0.0.54"))
+}
+
 impl Resolved {
     pub fn new(interface: &str) -> Self {
         Self {
@@ -63,18 +84,27 @@ impl Resolved {
             let problem = last.problem.clone();
             return problem.map_or(Ok(false), |p| Err(p.into()));
         }
-        let had_one = self.last.as_ref().is_some_and(|last| {
-            last.index == index && last.wanted.is_some() && last.problem.is_none()
-        });
+        let had_one = self
+            .last
+            .as_ref()
+            .is_some_and(|last| last.index == index && last.told);
         let result = match wanted {
             Some(wanted) => self.set(wanted).await,
             None if had_one => self.run(&["revert"]).await.map(|_| true),
             None => Ok(false),
         };
+        let told = wanted.is_some() && result.is_ok();
+        let read = |path| std::fs::read_to_string(path).unwrap_or_default();
+        let asked = || is_asked(&read("/etc/nsswitch.conf"), &read("/etc/resolv.conf"));
+        let result = match result {
+            Ok(_) if told && !asked() => Err(NOT_ASKED.into()),
+            result => result,
+        };
         self.last = Some(Last {
             index,
             wanted: wanted.cloned(),
             at: Instant::now(),
+            told,
             problem: result.as_ref().err().map(ToString::to_string),
         });
         result
@@ -145,6 +175,26 @@ mod tests {
         assert_eq!(answer("Link 5 (meshy0): ~meshy\n"), "~meshy");
         assert_eq!(answer("Link 5 (meshy0):\n"), "");
         assert_eq!(answer(""), "");
+    }
+
+    #[test]
+    fn programs_ask_it_in_two_ways() {
+        let debian = "passwd: files\nhosts:\t\tfiles dns # resolve\n";
+        let stub = "# nameserver 192.168.1.1\nsearch lan\nnameserver 127.0.0.53\n";
+        assert!(is_asked(debian, stub));
+        assert!(is_asked("", "nameserver\t127.0.0.54"));
+        assert!(is_asked(
+            "hosts: files resolve [!UNAVAIL=return] dns",
+            "nameserver 192.168.1.1"
+        ));
+        for other in [
+            "",
+            "nameserver",
+            "nameserver 192.168.1.1\nnameserver 127.0.0.53",
+            "#nameserver 127.0.0.53",
+        ] {
+            assert!(!is_asked(debian, other), "{other}");
+        }
     }
 
     /// There is no systemd-resolved where the tests run

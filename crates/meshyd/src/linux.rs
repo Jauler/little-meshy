@@ -22,6 +22,7 @@ use rtnetlink::packet_route::AddressFamily;
 use rtnetlink::{IpVersion, LinkUnspec, LinkWireguard, MulticastGroup, RouteMessageBuilder};
 use tracing::{debug, info, trace, warn};
 
+use meshy_client::Outside;
 use meshy_core::config::MESH_NET;
 use meshy_core::os::{self, Applied, Hidden, Networks, Os, OsState};
 use meshy_core::Cause;
@@ -62,11 +63,16 @@ fn errno(error: &rtnetlink::Error) -> i32 {
     }
 }
 
-/// Our rules leave out what has the mark
-pub fn keep_outside(socket: BorrowedFd<'_>) {
-    if let Err(e) = setsockopt(&socket, sockopt::Mark, &FWMARK) {
-        // Mostly it works anyway
-        warn!("can't keep a connection out of the tunnel: {e}");
+/// Our rules leave out what has the mark. Lookups don't need help, as only those of devices
+/// go into the tunnel.
+pub struct Marked;
+
+impl Outside for Marked {
+    fn keep_out(&self, socket: BorrowedFd<'_>) {
+        if let Err(e) = setsockopt(&socket, sockopt::Mark, &FWMARK) {
+            // Mostly it works anyway
+            warn!("can't keep a connection out of the tunnel: {e}");
+        }
     }
 }
 
@@ -682,7 +688,7 @@ pub(crate) mod tests {
 
         let ours = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
         assert!(ours.connect("100.64.1.2:80").is_ok());
-        keep_outside(ours.as_fd());
+        Marked.keep_out(ours.as_fd());
         assert!(ours.connect("100.64.1.2:80").is_err());
 
         let again = linux.apply(&wanted()).await.unwrap();

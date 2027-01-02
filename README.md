@@ -135,6 +135,8 @@ If little-meshy was on before the phone restarted, it turns itself on again when
 
 While little-meshy is on, your phone asks the DNS servers that are set in the hub for the addresses of websites. By default these are 1.1.1.1 and 1.0.0.1, which belong to the company Cloudflare. Names that only your home network knows, such as the name of your router, then don't work on the phone. To avoid both, change the DNS servers in the settings of the hub, or turn the names off.
 
+If you have chosen a provider under "Private DNS" in the settings of Android, your phone asks only that provider, and it can't find your devices by name. Choose "Automatic" there to use the names.
+
 If another app stops working while little-meshy is on, add it to "Apps without the mesh" in the little-meshy app.
 
 ### 4. Turn on what you need

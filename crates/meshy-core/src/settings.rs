@@ -273,8 +273,8 @@ impl Settings {
     }
 }
 
-/// libtelio doesn't start with some of these, and with others it knows no names
-fn problem_of_domain(domain: &str) -> Option<&'static str> {
+/// libtelio doesn't start with some of these, and with others it refuses the whole mesh
+pub(crate) fn problem_of_domain(domain: &str) -> Option<&'static str> {
     if domain.starts_with("xn--") {
         return Some("it can't start with xn--");
     }

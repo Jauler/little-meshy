@@ -134,7 +134,8 @@ them in step for up to 30 s. See
 **Lookups of names** (`test_names.py`, [dns.md](dns.md)): each node runs D-Bus and systemd-resolved,
 which work without systemd (`Node.start_resolved`). In place of the internet, the hub's container
 has two DNS servers that know every name (`dns.py`). They write down what they were asked, so a
-test can tell who got a lookup. Call `forget` before expecting another answer for the same name.
+test can tell who got a lookup. The phone's own network uses the first one too, and the phone knows
+the hub only as `hub.test`. Call `forget` before expecting another answer for the same name.
 
 Services are tested with `Echo` in `meshy-services`, which is only useful for that. `meshyd`
 offers it with `test_services = true` in its settings, and the app in debug builds. So don't be

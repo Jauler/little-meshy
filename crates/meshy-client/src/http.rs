@@ -1,5 +1,7 @@
 //! The hub over HTTP. What is said is in [`meshy_core::hub`].
 
+use std::io;
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::os::fd::{AsFd, BorrowedFd};
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,6 +23,7 @@ use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, RootCertStore};
 use serde::Serialize;
 use tokio::net::{lookup_host, TcpSocket, TcpStream};
+use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
 use tracing::{debug, trace};
@@ -32,9 +35,16 @@ const MAX_ANSWER: usize = 1 << 20;
 
 type Sender = SendRequest<Full<Bytes>>;
 
-/// Keeps a socket out of the tunnel. A route may lead to the hub's own address, and without the
-/// hub, a device wouldn't hear that the route is gone.
-pub type Outside = Arc<dyn Fn(BorrowedFd<'_>) + Send + Sync>;
+/// Keeps the hub reachable without the tunnel. A route may lead to the hub's own address, and
+/// without the hub, a device wouldn't hear that the route is gone.
+pub trait Outside: Send + Sync {
+    fn keep_out(&self, socket: BorrowedFd<'_>);
+    /// All addresses of a host. Blocks. Needed where the system sends every lookup into the tunnel.
+    fn look_up(&self, host: &str) -> io::Result<Vec<IpAddr>> {
+        let found = (host, 0).to_socket_addrs()?;
+        Ok(found.map(|address| address.ip()).collect())
+    }
+}
 
 /// The hub over HTTP or HTTPS
 pub struct HttpHub {
@@ -48,7 +58,7 @@ pub struct HttpHub {
     /// Kept for the next request, which often follows at once
     sender: Option<Sender>,
     /// `None` when there is no tunnel
-    outside: Option<Outside>,
+    outside: Option<Arc<dyn Outside>>,
 }
 
 struct Reply {
@@ -91,7 +101,7 @@ impl HttpHub {
         })
     }
 
-    pub fn outside(self, outside: Option<Outside>) -> Self {
+    pub fn outside(self, outside: Option<Arc<dyn Outside>>) -> Self {
         Self { outside, ..self }
     }
 
@@ -114,17 +124,27 @@ impl HttpHub {
         }
     }
 
+    async fn addresses(&self, host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
+        let is_name = host.parse::<IpAddr>().is_err();
+        let Some(outside) = self.outside.clone().filter(|_| is_name) else {
+            return Ok(lookup_host((host, port)).await?.collect());
+        };
+        let host = host.to_owned();
+        let found = spawn_blocking(move || outside.look_up(&host)).await??;
+        Ok(found.into_iter().map(|ip| (ip, port).into()).collect())
+    }
+
     /// To the first of its addresses that answers
-    async fn open(&self, host: &str, port: u16) -> std::io::Result<TcpStream> {
-        let mut failed = std::io::Error::other("it has no address");
-        for address in lookup_host((host, port)).await? {
+    async fn open(&self, host: &str, port: u16) -> io::Result<TcpStream> {
+        let mut failed = io::Error::other("it has no address");
+        for address in self.addresses(host, port).await? {
             let socket = if address.is_ipv4() {
                 TcpSocket::new_v4()?
             } else {
                 TcpSocket::new_v6()?
             };
             if let Some(outside) = &self.outside {
-                outside(socket.as_fd());
+                outside.keep_out(socket.as_fd());
             }
             match socket.connect(address).await {
                 Ok(stream) => return Ok(stream),

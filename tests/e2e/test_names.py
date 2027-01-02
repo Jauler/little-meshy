@@ -112,6 +112,17 @@ def test_without_systemd_resolved_the_mesh_still_works(mesh):
         assert node.looks_up(f"{mesh[3].name}.meshy") == mesh[3].ip
 
 
+def test_the_status_tells_when_nobody_asks_systemd_resolved(mesh):
+    node = mesh[1]
+    node.run("echo nameserver 10.77.0.2 > /etc/resolv.conf")
+    problem = lambda: any("doesn't ask" in p for p in node.status()["problems"])
+    wait_until(problem, 45, "the status tells it")
+    assert node.looks_up(f"{mesh[3].name}.meshy") == ELSEWHERE
+    node.run("echo nameserver 127.0.0.53 > /etc/resolv.conf")
+    wait_until(lambda: node.status()["problems"] == [], 45, "it's noticed")
+    assert node.looks_up(f"{mesh[3].name}.meshy") == mesh[3].ip
+
+
 def test_a_setting_that_got_lost_returns(mesh):
     node = mesh[0]
     node.run("resolvectl revert meshy0")
@@ -129,3 +140,91 @@ def test_other_names_work_after_a_crash(mesh):
         wait_until(lambda: node.status() and node.pings(mesh[3], 1), 30, f"{node} is back")
         forget(node)
         assert node.looks_up(f"{mesh[3].name}.meshy") == mesh[3].ip
+
+
+def refreshed(phone, hub):
+    phone.refresh()
+    wait_until(lambda: hub.applied(phone) == {"state": "applied"}, 30, "the phone has the settings")
+
+
+@pytest.fixture
+def own_settings(phone, hub):
+    """Takes back what a test sets for the phone"""
+    yield lambda **values: (hub.set_for(phone, **values), refreshed(phone, hub))
+    hub.set_for(phone)
+    refreshed(phone, hub)
+    wait_until(lambda: phone.looks_up("own.example.com") == ELSEWHERE, 20, "names work as before")
+
+
+def test_apps_on_the_phone_find_all_by_name(phone, mesh, hub):
+    for node in mesh:
+        assert phone.looks_up(f"{node.name}.meshy") == node.ip
+        forget(node)
+        assert node.looks_up(f"{phone.name}.meshy") == phone.ip
+    assert phone.looks_up(f"photos.{mesh[0].name}.meshy") == mesh[0].ip
+    assert phone.looks_up(f"a.photos.{mesh[0].name}.meshy") is None
+    assert phone.looks_up("nobody.meshy") is None
+    assert phone.looks_up("phone.example.com") == ELSEWHERE
+    assert hub.asked_for("phone.example.com") > 0
+
+
+def test_long_answers_reach_apps(phone, hub):
+    """The longest that fits, 1486 bytes. The tunnel's MTU is only 1420. See doc/dns.md"""
+    assert phone.looks_up("91.many.test") is not None
+    assert "91.many.test 1 over TCP" in hub.run("cat /tmp/dns-10.77.0.2").stdout
+
+
+def test_the_phone_finds_names_after_a_network_change(phone, mesh):
+    def finds_all(when):
+        found = lambda: phone.looks_up(f"{when}.example.com") == ELSEWHERE
+        print(when, "other names after", wait_until(found, 30, f"other names work {when}"))
+        assert phone.looks_up(f"{mesh[1].name}.meshy") == mesh[1].ip
+
+    phone.run("svc wifi disable")
+    finds_all("without-wifi")
+    phone.run("svc wifi enable")
+    finds_all("with-wifi")
+    phone.run("svc wifi disable; svc data disable")
+    wait_until(lambda: phone.looks_up("offline.example.com") is None, 30, "it's offline")
+    assert phone.looks_up(f"{mesh[1].name}.meshy") == mesh[1].ip
+    phone.run("svc wifi enable; svc data enable")
+    finds_all("online-again")
+
+
+def test_names_can_be_turned_off_for_the_phone(phone, mesh, own_settings):
+    own_settings(names=False)
+    wait_until(lambda: phone.looks_up("phone-off.example.com") == ELSEWHERE, 20, "others work")
+    assert phone.looks_up(f"{mesh[0].name}.meshy") in (None, ELSEWHERE)
+    assert phone.pings(mesh[0])
+
+
+def test_the_phone_asks_the_servers_from_the_hub(phone, hub, own_settings):
+    own_settings(dns_servers=["10.77.0.3"])
+    assert phone.looks_up("changed.example.com") == CHANGED
+    assert hub.asked_for("changed.example.com") == 0
+
+
+def test_lookups_work_when_their_server_is_behind_a_node(phone, mesh, hub, own_settings):
+    """They go through the tunnel then, and must not come back to our own server"""
+    hub.route("10.77.0.3/32", mesh[0], phone)
+    try:
+        own_settings(dns_servers=["10.77.0.3"])
+        for node in one_by_one(mesh[:1]):
+            node.refresh()
+        found = lambda: phone.looks_up("behind.example.com") == CHANGED
+        wait_until(found, 20, "the server behind the node answers")
+        assert hub.asked_for("behind.example.com", "10.77.0.3") < 10
+    finally:
+        hub.remove_routes()
+        mesh[0].refresh()
+
+
+def test_the_phone_finds_the_hub_when_lookups_fail(phone, mesh, own_settings):
+    own_settings(dns_servers=["10.77.0.99"])
+    assert phone.looks_up("nowhere.example.com") is None
+    phone.stop()
+    phone.start()
+    for node in mesh:
+        wait_until(lambda: node.pings(phone, 1), 30, f"{node} reaches the phone")
+    assert phone.looks_up("nowhere.example.com") is None
+    # Ends by asking the hub for the usual settings

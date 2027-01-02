@@ -57,6 +57,7 @@ device breaks the network of all**: `set_config` fails before it configures the 
 the error; read from code: what comes after it). So:
 
 - the hub refuses them since this change, for devices (`is_name`) and for the domain,
+- a device doesn't depend on that: with such a domain it only turns names off (`Engine::names`),
 - a device that has such a name from before is given to libtelio as `100-64-1-3.meshy`, by its
   address. Everything else works, only its name doesn't.
 
@@ -73,9 +74,11 @@ interface and disappear with it.
   (tested in E2E, also after `meshyd` was killed and the interface stayed).
 - Without systemd-resolved, the mesh works, and `meshy status` has a problem that says why names
   don't. It's checked again every 30 s.
-- **systemd-resolved may run without being asked**: programs only ask it when `/etc/resolv.conf`
-  leads to 127.0.0.53, or with `libnss-resolve`. Debian's package sets that up. We don't check
-  it, so `meshy status` then shows no problem although names don't work.
+- **systemd-resolved may run without being asked**, such as when `dhcpcd` writes
+  `/etc/resolv.conf`. That's a problem in `meshy status` too. Programs ask it when the first
+  `nameserver` there is 127.0.0.53 or 127.0.0.54, or when the line `hosts` in `/etc/nsswitch.conf`
+  has `resolve`. Debian's package sets up the first. False alarm: another local DNS server, such
+  as `dnsmasq`, that passes everything on to systemd-resolved.
 - systemd-resolved remembers answers for a minute, the time libtelio gives (`ttl_value`).
   `resolvectl flush-caches` forgets them.
 
@@ -92,16 +95,35 @@ Linux, with servers in the test (`other_names_are_asked_elsewhere` in `meshy-tel
   silent one again now and then (read from code).
 - It keeps its own cache, which a change of `dns_servers` empties.
 
+On the emulated phone (Android 11, E2E):
+
+- After the network changed, lookups need no help from us. Our own names also work offline.
+- `dns_servers` may be behind a node, in a [network it leads to](lan-routing.md). Lookups then go
+  through the tunnel, without coming back to our own server.
+
+**The app looks up the hub outside of the tunnel** (`Outside::look_up`, `MeshVpnService.lookUp`),
+with the DNS servers of the networks below it. Android sends all other lookups of the app to our
+server as well, so with `dns_servers` that don't answer, the phone never heard from the hub again,
+not even that they were corrected (seen in E2E without this). Android lets only the owner of a VPN
+choose the network. The relay needs no lookup, as libtelio gets its address from the hub.
+
+**With a provider set in Android's "Private DNS", names don't work**: Android then asks only that
+one, also for our names (tried with one that doesn't exist: nothing was found any more). Its
+default, "automatic", works. It tries DNS over TLS with us, and our server rejects that at once.
+
 ## Limits
 
-- **Answers above about 2000 bytes get lost.** libtelio's buffer has 2048. Measured: 1466 bytes
-  arrive, for 3066 there is no answer at all. hickory itself asks again over TCP when a server
-  says that an answer is too long, so the limit is only between libtelio and the app.
+- **Answers above 1490 bytes get lost**, and the app waits for its timeout, 10 s with `ping`.
+  Measured on the phone: 1486 bytes arrive, 1502 don't. neptun receives packets of up to 1550
+  bytes (`MAX_PKT_SIZE`), also from libtelio's DNS server, and the log then has `Decapsulate error
+  InvalidAeadTag`. The tunnel's MTU of 1420 is no limit here. hickory itself asks again over TCP when
+  a server says that an answer is too long, so this is only between libtelio and the app.
 - **Lookups over TCP are rejected** (RST), which is what an app tries when an answer is cut off.
 - The way out, if it ever matters, is upstream's change `3b7933dc` "UDP forwarder TCP fallback",
   in libtelio's main since December 2026. It belongs to the other forwarder (`use_raw_forwarder`).
-  With it, answers up to 1968 bytes arrive whole and longer ones cut off. Without it, that
-  forwarder is worse than hickory: even 1466 bytes arrived cut off.
+  With it, answers up to 1968 bytes left libtelio whole and longer ones cut off. neptun's limit
+  would stay, so it would also have to cut off everything above 1490 bytes. Without that change,
+  that forwarder is worse than hickory: even 1466 bytes arrived cut off.
 - `a.b.laptop.meshy` isn't found, as libtelio adds one wildcard per device.
 
 ## Looked-up names stay out of the log

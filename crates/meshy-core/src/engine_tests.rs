@@ -759,6 +759,15 @@ async fn devices_are_found_by_name_unless_it_is_turned_off() {
     assert_eq!(set(settings).await.len(), 1);
     assert_eq!(told(), wanted("home", &[[9, 9, 9, 9]]));
 
+    // libtelio starts with this one, but then it would refuse the mesh
+    let settings = Settings {
+        top_level_domain: "xn--a".into(),
+        ..Default::default()
+    };
+    assert!(set(settings).await.is_empty());
+    assert_eq!(told(), (None, None));
+    assert_eq!(domain().await, None);
+
     // Not even the features say what the names end with
     request_with(&handle, 1, &[1, 2], json!({"dns": null}))
         .await

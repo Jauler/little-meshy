@@ -37,7 +37,11 @@ pub async fn leave(state: &State, force: bool) -> Result<(), Cause> {
     leave_from(state, force, None).await
 }
 
-async fn leave_from(state: &State, force: bool, outside: Option<Outside>) -> Result<(), Cause> {
+async fn leave_from(
+    state: &State,
+    force: bool,
+    outside: Option<Arc<dyn Outside>>,
+) -> Result<(), Cause> {
     let membership = state.membership()?.ok_or(NOT_JOINED)?;
     let mut hub = HttpHub::new(&membership, &state.key()?)?.outside(outside);
     match hub.leave().await {
@@ -58,7 +62,7 @@ pub struct Session {
     contact: Contact,
     services: Manager,
     reports: Reports,
-    outside: Outside,
+    outside: Arc<dyn Outside>,
     /// Runs until it's stopped
     reporter: JoinHandle<()>,
     /// Runs the services, until it's stopped
@@ -75,7 +79,7 @@ impl Session {
         state: State,
         services: Vec<Arc<dyn Service>>,
         reports: Reports,
-        outside: Outside,
+        outside: Arc<dyn Outside>,
     ) -> Result<Self, Cause> {
         let contact = Contact::default();
         let (services, runner) = manager::new(services, contact.clone());
