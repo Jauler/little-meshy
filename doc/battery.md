@@ -58,6 +58,17 @@ mostly on mobile data (`dumpsys batterystats`, the history and the app's report)
   doesn't ask any more since then. Any other short exchange still costs as much.
 - No switching between direct and relay seen from two other nodes.
 
+**The same phone on mobile data while in use**, 0.5.0, 2027-01-02 14:07 to 17:43: 2 hours of an app
+reading from a node over a direct path (15 packets/s), with music from the internet.
+
+- The phone used about 1600 mAh, 426 mA while the node was in use. Android estimates 12 mAh for our
+  app in the 6 hours around it, 3 of them for the CPU. By its 5.3% of the modem's time it would be 40.
+- Android counts tunnelled traffic for the app that caused it, and only our overhead for us: 13 MB
+  of 430 MB. The modem was on all the time anyway, so our keepalives cost nothing extra.
+- After the node was switched off, the app's retries kept our handshakes going, and these kept the
+  modem on: it went off 9 s after each `CONNECTION_EXPIRED` and on again a second later. 121 mA,
+  against about 50 mA in the night before. See `bugs.txt`.
+
 **Names of devices** ([dns.md](dns.md)) make no measurable difference while idle: processor time of
 the debug app on a OnePlus 5 (Android 10, Wi-Fi, on a charger), 40 s each, alternating, was 1.9 and
 1.1 s with names off, and 0.5 and 1.6 s with names on (2027-01-02, before 0.6.0). Not measured: real
