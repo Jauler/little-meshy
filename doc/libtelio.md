@@ -55,12 +55,15 @@ On the `meshy` branch. All could go upstream.
 | Tell the bytes exchanged with each peer | For the hub's web page, see [hub.md](hub.md#traffic-and-paths). Only adds `Device::peer_traffic` |
 | Report tasks that end with an error | See [below](#when-one-of-its-tasks-ends). Adds `set_failure_hook` to telio-task and `Device::failure` |
 | Send all STUN requests through WireGuard | See [stun.md](stun.md). Off unless `stun_ping_port` is set |
+| Make the top level domain of the DNS server configurable | For names with an ending of our own. `tld` in `FeatureDns`, `nord` unless set; a value that isn't a single label is an error when the features are read. We don't use the DNS server yet. Before we do: the `hostname` of every node in the config has to end with it in lower case, or its records are refused (tested on `LocalNameServer`), and `enable_magic_dns` and `set_config` fail (read from code) |
 
 Push `libtelio/` before this repo, or every job on GitHub fails at the checkout. Pushing this
 repo with `git push --recurse-submodules=check` refuses when its commit isn't there yet (happened).
 
 Its unit tests for changed crates: `./dev run` with `cargo test -p telio-core -p telio-task
--p telio-traversal -p telio-model -p telio-proxy -p telio-wg --lib` inside `libtelio/`.
+-p telio-traversal -p telio-model -p telio-proxy -p telio-wg -p telio-dns --lib` inside
+`libtelio/`. `-p telio-dns --test nameserver` asks the real 8.8.8.8 in some tests. After changes to
+`src/` or what it exports: `-p telio --lib`, with `BYPASS_LLT_SECRETS=1`.
 
 ## When one of its tasks ends
 
