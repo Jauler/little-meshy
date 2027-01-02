@@ -123,7 +123,9 @@ Create an invite on the web page. You can also run `meshy-hub invite laptop` on 
 
 To let a user run `meshy` without root, add them to the group `meshy` with `usermod -aG meshy <user>`. The user has to log in again afterwards.
 
-The package `meshyd` also installs `systemd-resolved`, if it isn't there yet. little-meshy needs it to find devices by their names. From then on, `systemd-resolved` handles all lookups of names on this computer, and it passes only the names of your devices to little-meshy. It may replace the package `resolvconf`. Check afterwards that the computer can still open websites.
+The package `meshyd` also installs `systemd-resolved`, if it isn't there yet. little-meshy needs it to find devices by their names. From then on, `systemd-resolved` handles all lookups of names on this computer, and it passes only the names of your devices to little-meshy. It may replace the package `resolvconf`.
+
+If `systemd-resolved` was installed just now, restart the computer. Until then, the computer may not be able to open any website. This also applies when you update from a version before 0.6.0. Check afterwards that websites open.
 
 Don't run `meshyd` on a device where the NordVPN app is running. Both use the addresses 100.64.0.0/10.
 

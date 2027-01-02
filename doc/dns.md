@@ -84,6 +84,24 @@ interface and disappear with it.
 
 The package needs `systemd-resolved`. Before 251.3-2, Debian had it inside `systemd`.
 
+**After its first installation, a machine may look up nothing until it restarts** (seen on
+littleworker, Debian 13, 2027-01-02). Two causes, in this order:
+
+- D-Bus reads the new policy before the package has created the user `systemd-resolve`, and drops
+  the rule (`Unknown username "systemd-resolve"`). systemd-resolved starts before D-Bus reads it
+  again, doesn't get its name, and doesn't retry. `resolvectl` then times out after 25 s.
+  `systemctl restart systemd-resolved` helps (tried).
+- It knows no DNS servers until the network software tells it, as they were in the old
+  `/etc/resolv.conf`. `dhcpcd -n <interface>` does that (tried). dhcpcd uses the package's
+  `resolvconf` command by itself, so it doesn't overwrite `/etc/resolv.conf` any more.
+
+So the README says to restart. Rejected: doing it in our `postinst`, as the second cause depends on
+the network software. On a machine that is only reachable through the mesh, install it before
+updating `meshyd`, with a way back.
+
+Containers of Docker don't find our names: it gives them the real servers instead of 127.0.0.53
+(tried on littleworker).
+
 ## Other names, on Android
 
 libtelio's default forwarder (hickory) asks the servers. Measured with our settings for it, on

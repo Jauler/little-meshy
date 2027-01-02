@@ -233,6 +233,8 @@ laptop, in the same Wi-Fi. Direct connection after 2 s, ping both ways without l
 after the relay was stopped. The [clipboard](clipboard.md) was tried there on 2026-12-30.
 On 2026-12-31 with 0.5.0: turning on again after a restart (OnePlus 5) and after an app update
 (also a Samsung SM-T535 with Android 11), and Android Auto in a car, by the project owner.
+On 2027-01-02 with what became 0.6.0: [names](dns.md) on a OnePlus 5 with 1.1.1.1, also after Wi-Fi
+was off and on again (it has no SIM card), and with `meshyd` on Debian 13 with `dhcpcd`.
 
 Still open:
 

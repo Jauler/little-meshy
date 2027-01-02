@@ -58,6 +58,11 @@ mostly on mobile data (`dumpsys batterystats`, the history and the app's report)
   doesn't ask any more since then. Any other short exchange still costs as much.
 - No switching between direct and relay seen from two other nodes.
 
+**Names of devices** ([dns.md](dns.md)) make no measurable difference while idle: processor time of
+the debug app on a OnePlus 5 (Android 10, Wi-Fi, on a charger), 40 s each, alternating, was 1.9 and
+1.1 s with names off, and 0.5 and 1.6 s with names on (2027-01-02, before 0.6.0). Not measured: real
+battery use, and the wakeups on mobile data, where every lookup of any app now passes our process.
+
 ## Recommended config
 
 libtelio features for **every** node, not only phones, since each node's keepalives wake
