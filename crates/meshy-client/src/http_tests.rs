@@ -188,14 +188,44 @@ async fn errors_say_what_went_wrong() {
     }
 }
 
+#[derive(Default)]
+struct Counting {
+    sockets: Mutex<usize>,
+    looked_up: Mutex<Vec<String>>,
+}
+
+impl Outside for Counting {
+    fn keep_out(&self, _: BorrowedFd<'_>) {
+        *self.sockets.lock().unwrap() += 1;
+    }
+    fn look_up(&self, host: &str) -> io::Result<Vec<IpAddr>> {
+        self.looked_up.lock().unwrap().push(host.into());
+        Ok(vec![[127, 0, 0, 1].into()])
+    }
+}
+
+#[tokio::test]
+async fn the_hub_is_looked_up_outside_of_the_tunnel() {
+    let (_server, url) = serve(vec![empty(304), empty(304)]).await;
+    let by_name = url.replace("127.0.0.1", "hub.invalid");
+    for (url, expected) in [(url, vec![]), (by_name, vec!["hub.invalid"])] {
+        let outside = Arc::new(Counting::default());
+        let hub = HttpHub::new(&membership(&url), &key()).unwrap();
+        hub.outside(Some(outside.clone()))
+            .network(None)
+            .await
+            .unwrap();
+        assert_eq!(*outside.looked_up.lock().unwrap(), expected);
+        assert_eq!(*outside.sockets.lock().unwrap(), 1);
+    }
+}
+
 #[tokio::test]
 async fn every_connection_is_kept_out_of_the_tunnel() {
     let (_server, url) = serve(vec![empty(304), empty(204), empty(304)]).await;
-    let sockets = Arc::new(Mutex::new(0));
-    let counter = sockets.clone();
-    let outside: Outside = Arc::new(move |_| *counter.lock().unwrap() += 1);
+    let outside = Arc::new(Counting::default());
     let hub = HttpHub::new(&membership(&url), &key()).unwrap();
-    let mut hub = hub.outside(Some(outside));
+    let mut hub = hub.outside(Some(outside.clone()));
     hub.network(None).await.unwrap();
     // Uses the same connection, and closes it
     let report = Report {
@@ -205,9 +235,9 @@ async fn every_connection_is_kept_out_of_the_tunnel() {
         networks: Default::default(),
     };
     hub.report(&report).await.unwrap();
-    assert_eq!(*sockets.lock().unwrap(), 1);
+    assert_eq!(*outside.sockets.lock().unwrap(), 1);
     hub.network(None).await.unwrap();
-    assert_eq!(*sockets.lock().unwrap(), 2);
+    assert_eq!(*outside.sockets.lock().unwrap(), 2);
 }
 
 #[tokio::test]

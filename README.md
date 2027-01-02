@@ -46,6 +46,12 @@ This recording shows which devices are connected, sends a file to another device
 
 ![A terminal with the commands "meshy status", "meshy send" and "ping"](doc/images/terminal.gif)
 
+### Use names instead of addresses
+
+Every device has a name that ends with `.meshy`. If you called a device `laptop`, you can reach it as `laptop.meshy`, for example with `ssh laptop.meshy` or in a browser. Anything in front of the name leads to the same device, so `photos.laptop.meshy` works too. This helps when one device runs several websites.
+
+You can change `.meshy` to another ending (the "top-level domain") in the settings of the hub, or turn the names off.
+
 ### Send files and share the clipboard
 
 - **Files:** use `meshy send` on Linux, or the share button of any app on Android. Files are encrypted on the way, like all other traffic.
@@ -117,6 +123,8 @@ Create an invite on the web page. You can also run `meshy-hub invite laptop` on 
 
 To let a user run `meshy` without root, add them to the group `meshy` with `usermod -aG meshy <user>`. The user has to log in again afterwards.
 
+The package `meshyd` also installs `systemd-resolved`, if it isn't there yet. little-meshy needs it to find devices by their names. From then on, `systemd-resolved` handles all lookups of names on this computer, and it passes only the names of your devices to little-meshy. It may replace the package `resolvconf`. Check afterwards that the computer can still open websites.
+
 Don't run `meshyd` on a device where the NordVPN app is running. Both use the addresses 100.64.0.0/10.
 
 ### 3. Add Android devices
@@ -124,6 +132,10 @@ Don't run `meshyd` on a device where the NordVPN app is running. Both use the ad
 You need Android 9 or newer. Install the file `little-meshy_*.apk` from the release. Then scan the QR code of an invite with the camera, or paste the code of the invite in the app.
 
 If little-meshy was on before the phone restarted, it turns itself on again when you unlock the phone for the first time.
+
+While little-meshy is on, your phone asks the DNS servers that are set in the hub for the addresses of websites. By default these are 1.1.1.1 and 1.0.0.1, which belong to the company Cloudflare. Names that only your home network knows, such as the name of your router, then don't work on the phone. To avoid both, change the DNS servers in the settings of the hub, or turn the names off.
+
+If you have chosen a provider under "Private DNS" in the settings of Android, your phone asks only that provider, and it can't find your devices by name. Choose "Automatic" there to use the names.
 
 If another app stops working while little-meshy is on, add it to "Apps without the mesh" in the little-meshy app.
 

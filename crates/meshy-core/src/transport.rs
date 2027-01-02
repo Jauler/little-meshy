@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
 
 use serde_json::Value;
 
@@ -29,6 +29,15 @@ pub struct Links {
     pub counters: HashMap<PublicKey, Bytes>,
 }
 
+/// How devices are found by their names
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Names {
+    /// They end with a dot and this. Part of the features, so it can't change while it runs.
+    pub domain: String,
+    /// Who is asked for all other names
+    pub upstream: Vec<Ipv4Addr>,
+}
+
 pub trait Transport: Send + 'static {
     /// Same as the [`Os::Tunnel`](crate::os::Os::Tunnel) it's used with
     type Tunnel: Send;
@@ -47,8 +56,12 @@ pub trait Transport: Send + 'static {
         tunnel: Self::Tunnel,
     ) -> impl Future<Output = Result<(), Cause>> + Send;
 
-    /// Replaces the whole mesh configuration
-    fn apply(&mut self, mesh: &Mesh) -> impl Future<Output = Result<(), Cause>> + Send;
+    /// Replaces the whole mesh configuration. Without `names` it answers no lookups.
+    fn apply(
+        &mut self,
+        mesh: &Mesh,
+        names: Option<&Names>,
+    ) -> impl Future<Output = Result<(), Cause>> + Send;
 
     fn links(&mut self) -> impl Future<Output = Result<Links, Cause>> + Send;
 

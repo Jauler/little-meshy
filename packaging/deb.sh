@@ -77,7 +77,8 @@ cp packaging/meshyd.service "$work"
 # Who is in it may use meshy without root. What only a desktop needs is suggested and not
 # recommended, or a server would get its libraries.
 setup='getent group meshy > /dev/null || groupadd --system meshy'
-package meshyd "" <<'C'
+# Names of devices need systemd-resolved, which was a part of systemd before
+package meshyd "systemd-resolved | systemd (<< 251.3-2~)" <<'C'
 Recommends: nftables
 Suggests: libnotify-bin, zenity
 Description: little-meshy, a peer-to-peer mesh VPN for personal use

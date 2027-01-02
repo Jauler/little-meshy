@@ -17,7 +17,7 @@ use meshy_core::config::{is_name, Network, Node, Relay, MESH_NET, NAME_RULE};
 use meshy_core::hub::InviteSecret;
 use meshy_core::keys::PublicKey;
 use meshy_core::services::ServiceName;
-use meshy_core::settings::{Overrides, Settings};
+use meshy_core::settings::{Overrides, Settings, ONLY_FOR_ALL};
 use rusqlite::types::Type;
 use rusqlite::{named_params, params, Connection, OptionalExtension, Row, TransactionBehavior};
 use serde::de::DeserializeOwned;
@@ -269,6 +269,10 @@ impl Store {
     ) -> Result<Member, Refused> {
         self.change(|db| {
             let mut member = member(db, key)?.ok_or(Refused::NotFound)?;
+            if let Some(name) = ONLY_FOR_ALL.iter().find(|n| overrides.contains_key(**n)) {
+                let text = format!("{name} has to be the same for all devices");
+                return Err(Refused::BadSettings(text));
+            }
             check(&combine(&settings(db)?, &overrides)?, &member.name)?;
             let change = "UPDATE members SET overrides = ?1 WHERE key = ?2";
             db.execute(change, [to_json(&overrides)?, key.to_string()])?;
@@ -606,6 +610,9 @@ pub mod tests {
             let error = first.set_overrides(&phone.key, overrides(bad));
             assert!(matches!(error, Err(Refused::BadSettings(_))));
         }
+        let alone = overrides(serde_json::json!({"top_level_domain": "home"}));
+        let error = first.set_overrides(&phone.key, alone).unwrap_err();
+        assert!(error.to_string().contains("the same for all"), "{error}");
         let error = first.set_overrides(&[9; 32].into(), Overrides::new());
         assert!(matches!(error, Err(Refused::NotFound)));
 

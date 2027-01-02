@@ -198,6 +198,7 @@ def test_a_problem_can_be_reported_on_the_phone(phone, mesh, hub):
     hub.choose(collector, service="logs")
     wait_until(lambda: hub.usage(collector, "logs") == "running", 20, "the collector runs")
     phone.refresh()
+    assert phone.looks_up("private.example.com")
     phone.open_screen()
     phone.tap("report")
     phone.shows("question", "Report a problem")
@@ -211,6 +212,7 @@ def test_a_problem_can_be_reported_on_the_phone(phone, mesh, hub):
     text = collector.run(f"zcat /var/lib/meshy/collected/{name}").stdout
     assert '"text": "slow"' in text and "Android 11" in text
     assert "DEBUG telio" in text and "SecretKey([" not in text
+    assert "private.example" not in text, "what apps look up is private"
     phone.tap("confirm")
     hub.choose(collector, enabled=False, service="logs")
 

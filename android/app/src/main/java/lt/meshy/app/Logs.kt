@@ -6,7 +6,7 @@ import android.content.Context
 import android.os.Build
 import uniffi.meshy_android.startLogging
 
-private const val RELEASE_LOG = "info,telio=warn,neptun=warn"
+private const val RELEASE_LOG = "info,telio=warn,neptun=warn,hickory=error"
 private const val DEBUG_LOG = "debug,neptun=info"
 
 /** To be called first by everything that Android can start. Only the first call counts. */

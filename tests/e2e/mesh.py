@@ -78,7 +78,10 @@ class Container:
 
 
 class Hub(Container):
-    """Hands out the network and relays"""
+    """Hands out the network and relays. It also has two DNS servers, in place of the internet."""
+
+    # By address, what each answers for all names
+    DNS = {"10.77.0.2": "192.0.2.2", "10.77.0.3": "192.0.2.3"}
 
     CONFIG = r"""
 url = \"http://10.77.0.2:8080\"
@@ -90,6 +93,7 @@ log = \"debug\"
     # Quick to notice a dead path
     SETTINGS = {"providers": ["local"], "endpoint_interval_secs": 5,
                 "keepalive_direct_secs": 5, "keepalive_relayed_secs": 5, "poll_minutes": 1,
+                "dns_servers": ["10.77.0.2"],
                 # The hub wants more than what the checks of a direct path need
                 "upgrade_bytes_per_sec": 200, "idle_bytes_per_sec": 150}
     # What phones need, see doc/battery.md, but going back to the relay sooner
@@ -101,6 +105,16 @@ log = \"debug\"
         self.run("meshy-hub run --config /tmp/hub.toml 2>> /tmp/log & sleep 0.1")
         answers = lambda: self.run("meshy-hub list", check=False).returncode == 0
         wait_until(answers, 10, "the hub answers")
+
+    def start_dns(self):
+        self.run("ip addr replace 10.77.0.3/24 dev eth0")
+        for server, answer in self.DNS.items():
+            self.run(f"python3 /dns.py {server} {answer} > /tmp/dns-{server} 2>&1 & sleep 0.1")
+
+    def asked_for(self, name, server="10.77.0.2"):
+        """How often one of the DNS servers was asked for a name or something below it"""
+        asked = [line.split()[0] for line in self.run(f"cat /tmp/dns-{server}").stdout.splitlines()]
+        return sum(f".{a}".endswith(f".{name}") for a in asked)
 
     def stop(self):
         self.kill("meshy-hub")
@@ -192,6 +206,22 @@ log = \"debug\"
 class Node(Container):
     ip = None
 
+    def start_resolved(self):
+        """As systemd would do it. Everything that this node looks up goes there."""
+        self.run("mkdir -p /run/dbus /run/systemd/resolve /etc/systemd/resolved.conf.d && "
+                 "chown systemd-resolve: /run/systemd/resolve && "
+                 "printf '[Resolve]\\nDNS=10.77.0.2\\n' > /etc/systemd/resolved.conf.d/test.conf && "
+                 # Docker has mounted it, so it can't be replaced
+                 "echo nameserver 127.0.0.53 > /etc/resolv.conf && "
+                 "{ pgrep -x dbus-daemon || dbus-daemon --system --fork; } && "
+                 "{ /lib/systemd/systemd-resolved 2>> /tmp/log & } ; sleep 0.1")
+        wait_until(lambda: self.looks_up("ready.test"), 10, f"{self} can look up names")
+
+    def looks_up(self, name):
+        """The address, or None if there is no such name"""
+        found = self.run(f"timeout 10 getent ahostsv4 {name}", check=False).stdout.split()
+        return found[0] if found else None
+
     def start(self):
         adapter = self.name.rstrip("0123456789")
         self.run(f"printf 'adapter = \"{adapter}\"\ntest_services = true\n' > /tmp/meshyd.toml")
@@ -264,6 +294,10 @@ class Phone(Node):
         extras = "".join(f" --es {k} {v}" for k, v in extras.items())
         self.run(f"am start -n {self.APP}/lt.meshy.app.DebugActivity --es do {what}{extras}")
 
+    def private(self, command):
+        """In the app's own folder"""
+        return self.run(f"run-as {self.APP} {command}", check=False).stdout
+
     def wait_until_booted(self):
         booted = lambda: "1" in self.run("getprop sys.boot_completed", check=False).stdout
         wait_until(booted, 120, "the phone starts")
@@ -303,6 +337,11 @@ class Phone(Node):
     def join(self, hub):
         self.app("join", invite=hub.invite(self.name))
         wait_until(lambda: hub.member(self), 20, "the phone joins")
+        # By name from now on, which it has to find also when the mesh doesn't work
+        saved = "files/hub.json"
+        wait_until(lambda: "10.77" in self.private(f"cat {saved}"), 10, "the phone saved it")
+        self.private(f"sed -i s/10.77.0.2:/hub.test:/ {saved}")
+        assert "//hub.test:8080" in self.private(f"cat {saved}")
         self.joined(hub)
 
     def refresh(self):
@@ -318,6 +357,11 @@ class Phone(Node):
 
     def break_libtelio(self):
         self.app("break")
+
+    def looks_up(self, name):
+        """Like an app. Ping says the address before it gets an answer."""
+        said = self.run(f"ping -c 1 -W 1 {name}", check=False).stdout
+        return said.split("(")[1].split(")")[0] if said.startswith("PING") else None
 
     def has_tunnel(self):
         return self.ip in self.run("ip -4 addr show", check=False).stdout

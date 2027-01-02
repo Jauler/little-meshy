@@ -29,5 +29,6 @@ while true; do
     adb wait-for-device logcat -v threadtime -v year -v UTC || true
     sleep 1
 done > /tmp/log 2>&1 &
-exec emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
+# The names of the phone's own network come from the hub's container, see dns.py
+exec emulator -avd phone -dns-server 10.77.0.2 -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
     -gpu swiftshader_indirect -memory 2048 -cores 2

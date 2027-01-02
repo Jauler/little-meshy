@@ -168,7 +168,7 @@ async fn run(args: Args, settings: Settings, reports: Reports) -> Result<(), Cau
             State::new(args.state.state),
             services,
             reports,
-            Arc::new(linux::keep_outside),
+            Arc::new(linux::Marked),
         )
         .await?,
     );

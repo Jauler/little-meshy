@@ -18,7 +18,19 @@ poll_minutes: number,
 /**
  * Devices up to version 0.3.0 always use debug
  */
-log_level: LogLevel, providers: Array<Provider>, endpoint_interval_secs: number, upgrade_bytes_per_sec: number, idle_bytes_per_sec: number, idle_timeout_secs: number, keepalive_direct_secs: number, 
+log_level: LogLevel, 
+/**
+ * Whether devices are found by their names
+ */
+names: boolean, 
+/**
+ * What these names end with. It has to be the same everywhere, see [`ONLY_FOR_ALL`].
+ */
+top_level_domain: string, 
+/**
+ * Who phones ask for all other names
+ */
+dns_servers: Array<string>, providers: Array<Provider>, endpoint_interval_secs: number, upgrade_bytes_per_sec: number, idle_bytes_per_sec: number, idle_timeout_secs: number, keepalive_direct_secs: number, 
 /**
  * 0 turns it off, except for peers with [`Direct::Always`]
  */

@@ -26,6 +26,7 @@ def containers(request):
 def hub(containers):
     hub = Hub("hub")
     hub.start()
+    hub.start_dns()
     hub.set()
     return hub
 
@@ -35,6 +36,7 @@ def mesh(hub):
     """All nodes, running. Tests leave them like this for the next one."""
     nodes = [Node(name) for name in NAMES]
     for node in nodes:
+        node.start_resolved()
         node.start()
         node.join(hub)
     for node in one_by_one(nodes):

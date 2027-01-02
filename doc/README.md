@@ -13,6 +13,7 @@ same change if it stops being true.
 | [services.md](services.md) | Things devices do for each other: writing or using a service, the service manager |
 | [reports.md](reports.md) | Reports of problems: what causes one, the debug history, the log collector |
 | [lan-routing.md](lan-routing.md) | Access to LANs behind nodes, routes, exit nodes |
+| [dns.md](dns.md) | Names of devices, lookups on Linux and Android, libtelio's DNS server |
 | [battery.md](battery.md) | Keepalives, relay settings, or anything that sends packets while idle |
 | [clipboard.md](clipboard.md) | The shared clipboard: the service, the protocol, desktops and phones |
 | [files.md](files.md) | Sending files between devices: the protocol, where they are stored, `meshy send` |

@@ -2,6 +2,7 @@
 //! mesh traffic to them. Everything goes through netlink.
 
 mod gateway;
+mod resolved;
 
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr};
@@ -21,6 +22,7 @@ use rtnetlink::packet_route::AddressFamily;
 use rtnetlink::{IpVersion, LinkUnspec, LinkWireguard, MulticastGroup, RouteMessageBuilder};
 use tracing::{debug, info, trace, warn};
 
+use meshy_client::Outside;
 use meshy_core::config::MESH_NET;
 use meshy_core::os::{self, Applied, Hidden, Networks, Os, OsState};
 use meshy_core::Cause;
@@ -28,6 +30,7 @@ use meshy_telio::{Tunnel, FWMARK};
 
 use crate::settings::{Adapter, Settings};
 use gateway::{Gateway, Wanted};
+use resolved::Resolved;
 
 /// From errno.h
 const ENODEV: i32 = 19;
@@ -41,6 +44,7 @@ pub struct Linux {
     /// Decided when the tunnel is opened
     kernel: bool,
     gateway: Gateway,
+    resolved: Resolved,
     /// As of the last `apply`
     networks: Networks,
 }
@@ -59,11 +63,16 @@ fn errno(error: &rtnetlink::Error) -> i32 {
     }
 }
 
-/// Our rules leave out what has the mark
-pub fn keep_outside(socket: BorrowedFd<'_>) {
-    if let Err(e) = setsockopt(&socket, sockopt::Mark, &FWMARK) {
-        // Mostly it works anyway
-        warn!("can't keep a connection out of the tunnel: {e}");
+/// Our rules leave out what has the mark. Lookups don't need help, as only those of devices
+/// go into the tunnel.
+pub struct Marked;
+
+impl Outside for Marked {
+    fn keep_out(&self, socket: BorrowedFd<'_>) {
+        if let Err(e) = setsockopt(&socket, sockopt::Mark, &FWMARK) {
+            // Mostly it works anyway
+            warn!("can't keep a connection out of the tunnel: {e}");
+        }
     }
 }
 
@@ -93,6 +102,7 @@ impl Linux {
         Ok(Self {
             netlink,
             gateway: Gateway::new(&settings.interface),
+            resolved: Resolved::new(&settings.interface),
             settings,
             kernel: false,
             networks: Networks::default(),
@@ -513,6 +523,8 @@ fn route_destination(route: &RouteMessage) -> Option<Ipv4Net> {
 
 impl Os for Linux {
     type Tunnel = Tunnel;
+    /// systemd-resolved only sends those of devices
+    const ALL_LOOKUPS: bool = false;
 
     async fn open(&mut self, wanted: &OsState) -> Result<Tunnel, Cause> {
         self.remove_leftover(wanted).await?;
@@ -543,7 +555,13 @@ impl Os for Linux {
             unknown: gateway::unknown(&wanted.gateway_to, &known),
             problem: result.as_ref().err().map(ToString::to_string),
         });
+        let names = self.resolved.apply(link.index, wanted.name_server.as_ref());
+        let names = names
+            .await
+            .map_err(context("devices can't be found by name"));
+        // Both were tried before one of them may fail
         changed |= result.map_err(context("others can't reach networks through this machine"))?;
+        changed |= names?;
         Ok(if changed {
             Applied::Changed
         } else {
@@ -606,6 +624,7 @@ pub(crate) mod tests {
             networks: vec![],
             gateway_to: vec![],
             mtu: 1420,
+            name_server: None,
         }
     }
 
@@ -669,7 +688,7 @@ pub(crate) mod tests {
 
         let ours = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
         assert!(ours.connect("100.64.1.2:80").is_ok());
-        keep_outside(ours.as_fd());
+        Marked.keep_out(ours.as_fd());
         assert!(ours.connect("100.64.1.2:80").is_err());
 
         let again = linux.apply(&wanted()).await.unwrap();

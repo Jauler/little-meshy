@@ -269,8 +269,10 @@ impl<H: Hub, S: FnMut(&Current) + Send> Member<H, S> {
     }
 
     async fn apply(&mut self, current: Current) -> Result<(), Stopped> {
-        let (mesh, features) = (current.mesh.clone(), current.settings.features());
-        let request = self.engine.request(self.key.clone(), mesh, features);
+        let mesh = current.mesh.clone();
+        let request = self
+            .engine
+            .request(self.key.clone(), mesh, &current.settings);
         // Problems are logged by the engine, and part of its status
         request.await?;
         // After the engine, because services listen on the mesh address

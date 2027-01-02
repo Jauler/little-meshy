@@ -9,12 +9,13 @@ mod log;
 mod os;
 
 use std::future::Future;
+use std::net::IpAddr;
 use std::os::fd::{AsRawFd, BorrowedFd};
 use std::path::Path;
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use meshy_client::{log_panics, Reports, Session, State, NOT_JOINED};
+use meshy_client::{log_panics, Outside, Reports, Session, State, NOT_JOINED};
 use meshy_core::control;
 use meshy_core::engine::{self, Handle, Trigger};
 use meshy_core::hub::Invite;
@@ -82,6 +83,8 @@ pub struct TunnelSettings {
     pub routes: Vec<Route>,
     pub mtu: u32,
     pub left_out: Vec<App>,
+    /// For all lookups of apps in the tunnel. Without it they use those of the network.
+    pub dns_server: Option<String>,
 }
 
 /// What the app does for us
@@ -91,6 +94,8 @@ pub trait Platform: Send + Sync {
     fn open_tunnel(&self, settings: TunnelSettings) -> Result<i32, MeshError>;
     /// Keeps a socket out of the tunnel
     fn protect(&self, socket: i32) -> bool;
+    /// The addresses of a host, asked outside of the tunnel. Blocks.
+    fn look_up(&self, host: String) -> Result<Vec<String>, MeshError>;
     /// Puts a text on the clipboard that was copied on another device
     fn show_copied(&self, text: String);
 }
@@ -350,6 +355,18 @@ impl Protector for ProtectWith {
     fn set_ext_if_filter(&self, _: &[String]) {}
 }
 
+impl Outside for ProtectWith {
+    fn keep_out(&self, socket: BorrowedFd<'_>) {
+        // It says so itself when it fails, and mostly the connection works anyway
+        let _ = self.make_external(socket.as_raw_fd());
+    }
+    /// Android would ask our own DNS server, which only works together with the mesh
+    fn look_up(&self, host: &str) -> std::io::Result<Vec<IpAddr>> {
+        let found = self.0.look_up(host.into()).map_err(std::io::Error::other)?;
+        Ok(found.iter().filter_map(|ip| ip.parse().ok()).collect())
+    }
+}
+
 /// The running node. Its methods block, so call them off the main thread.
 #[derive(uniffi::Object)]
 pub struct MeshNode {
@@ -379,7 +396,7 @@ impl MeshNode {
         let (engine, inbox) = engine::queue();
         let handle = engine.clone();
         let protector = Arc::new(ProtectWith(platform.clone()));
-        let for_hub = protector.clone();
+        let outside = protector.clone();
         let telio = Telio::new(
             move || handle.wake(Trigger::LinksChanged),
             Some(protector as Arc<dyn Protector>),
@@ -391,10 +408,6 @@ impl MeshNode {
         apps.set(left_out);
         let android = Android::new(platform.clone(), apps.clone());
         let task = runtime.spawn(engine::run(inbox, telio, android));
-        let outside = Arc::new(move |socket: BorrowedFd<'_>| {
-            // It says so itself when it fails, and mostly the connection works anyway
-            let _ = for_hub.make_external(socket.as_raw_fd());
-        });
         let clipboard = Phone::new(platform);
         let services = services(clipboard.clone(), downloads);
         let session = Session::new(engine.clone(), state, services, reports()?, outside);

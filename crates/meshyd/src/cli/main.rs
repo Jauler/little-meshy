@@ -217,6 +217,12 @@ fn table(status: &Status) -> String {
         };
         text += &format!("{:width$}  {:15}  {link}{endpoint}\n", peer.name, peer.ip);
     }
+    if let Some(domain) = &status.top_level_domain {
+        text += &format!(
+            "names end with .{domain}, such as {}.{domain}\n",
+            status.name
+        );
+    }
     text += &networks(status);
     for service in &status.services {
         let state = match service.state {
@@ -312,6 +318,7 @@ mod tests {
                 peer("phone", 13, Link::Direct, Some("192.0.2.9:41234")),
                 peer("nas", 4, Link::Offline, None),
             ],
+            top_level_domain: None,
             settings_problem: None,
             services: vec![],
             providers: vec![],
@@ -331,7 +338,9 @@ nas                 100.64.1.4       offline
         status.tunnel = None;
         status.relay_connected = false;
         status.problems = vec!["no luck".into()];
+        status.top_level_domain = Some("meshy".into());
         let text = table(&status);
+        assert!(text.contains("\nnames end with .meshy, such as laptop.meshy\n"));
         assert!(text.contains("no relay, not running"));
         assert!(text.ends_with("problem: no luck\n"));
     }

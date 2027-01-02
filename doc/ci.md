@@ -76,6 +76,8 @@ other off.
 
 - `meshyd` has the daemon and `meshy`. `meshy-hub` has the hub with its web page, for a server
   without Docker, see [hub.md](hub.md#from-the-debian-package).
+- `meshyd` needs `systemd-resolved` for the [names of devices](dns.md). Installing that changes how
+  the whole machine looks up names, and removes `resolvconf` (read in its package).
 - **Services aren't enabled on installation**, as both need to be set up first. An upgrade
   restarts them if they were running.
 - **Removing a package, even with purge, keeps its folder in `/var/lib`.** Without the key in it

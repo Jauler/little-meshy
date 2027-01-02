@@ -133,7 +133,10 @@ adds it up by the hour (`store/traffic.rs`), and the web page shows it.
   ([battery.md](battery.md#always-or-never-for-single-pairs)).
 - `Settings::id` includes the choices for a device's pairs, so the page knows when they arrived.
   A device from before 2026-12-30 ignores them but still reports the id, so the page says "In use".
-- `extra` is merged over the rest without checking it, for features we have no setting for.
+- `extra` is merged over the rest without checking it, for features we have no setting for. The
+  only exception is `dns.tld`, see [dns.md](dns.md).
+- **`top_level_domain` has to be the same for all.** `Store::set_overrides` refuses it for a single
+  device, as `Settings::with` takes anything (`ONLY_FOR_ALL`).
 
 ## Services
 

@@ -30,6 +30,16 @@ const minutes = (choices: number[], value: number): [number, string][] =>
   // The command line can set others
   [...new Set([...choices, value])].sort((a, b) => a - b).map((n) => [n, `${n} min`]);
 
+/** Separated by commas or spaces. What they may be is up to the hub. */
+function parseServers(text: string): string[] | string {
+  const servers = text.split(/[\s,]+/).filter(Boolean);
+  const number = "(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)";
+  const address = new RegExp(`^${number}(\\.${number}){3}$`);
+  return servers.every((s) => address.test(s))
+    ? servers
+    : "use IPv4 addresses, separated by commas";
+}
+
 /** The object someone typed, or why it isn't one */
 function parseExtra(text: string): Settings["extra"] | string {
   if (!text.trim()) return {};
@@ -128,6 +138,9 @@ export function SettingsForm({ all, member, members, refresh }: Props) {
     if (name === "extra") {
       const extra = parseExtra(text);
       if (typeof extra === "string") wrong.extra = extra;
+    } else if (name === "dns_servers") {
+      const servers = parseServers(text);
+      if (typeof servers === "string") wrong.dns_servers = servers;
     } else if (!/^\d{1,9}$/.test(text)) {
       wrong[name] = "use a whole number";
     }
@@ -265,6 +278,64 @@ export function SettingsForm({ all, member, members, refresh }: Props) {
             value={values.poll_minutes}
             options={minutes([1, 5, 15, 30], values.poll_minutes)}
             pick={(v) => set("poll_minutes", v)}
+          />,
+        )}
+      </section>
+
+      <section className="panel group">
+        <h2>Names</h2>
+        {row(
+          "names",
+          "Find devices by their names",
+          `Programs can use ${member?.name ?? "laptop"}.${values.top_level_domain} instead of an address. Devices up to version 0.5.0 can’t do this.`,
+          "",
+          <Choice
+            label="Find devices by their names"
+            value={values.names}
+            options={[
+              [false, "Off"],
+              [true, "On"],
+            ]}
+            pick={(v) => set("names", v)}
+          />,
+        )}
+        {!member &&
+          row(
+            "top_level_domain",
+            "Top-level domain",
+            "What all names end with. Choose one that doesn’t exist on the internet: with com, no device could open websites that end with .com.",
+            "",
+            <input
+              id="s-top_level_domain"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              aria-invalid={"top_level_domain" in wrong}
+              aria-describedby={"top_level_domain" in wrong ? "e-top_level_domain" : undefined}
+              value={values.top_level_domain}
+              onChange={(e) =>
+                set("top_level_domain", e.target.value.trim().replace(/^\./, "").toLowerCase())
+              }
+            />,
+          )}
+        {row(
+          "dns_servers",
+          "DNS servers for all other names",
+          "Only phones use them, for websites and everything else on the internet. Whoever runs these servers sees what is looked up.",
+          "",
+          <input
+            id="s-dns_servers"
+            autoComplete="off"
+            spellCheck={false}
+            aria-invalid={"dns_servers" in wrong}
+            aria-describedby={"dns_servers" in wrong ? "e-dns_servers" : undefined}
+            value={typed.dns_servers ?? values.dns_servers.join(", ")}
+            onChange={(e) => {
+              const servers = parseServers(e.target.value);
+              setTyped({ ...typed, dns_servers: e.target.value });
+              setSaved(false);
+              if (typeof servers !== "string") set("dns_servers", servers);
+            }}
           />,
         )}
       </section>

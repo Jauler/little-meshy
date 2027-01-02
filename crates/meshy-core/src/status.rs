@@ -58,6 +58,9 @@ pub struct Status {
     pub tunnel: Option<String>,
     pub relay_connected: bool,
     pub peers: Vec<PeerStatus>,
+    /// What the names of devices end with. Nothing while they have none.
+    #[serde(default)]
+    pub top_level_domain: Option<String>,
     /// Why the newest settings aren't in use, but the ones before
     #[serde(default)]
     pub settings_problem: Option<String>,
@@ -106,6 +109,7 @@ mod tests {
                 endpoint: None,
                 networks: vec![],
             }],
+            top_level_domain: None,
             settings_problem: None,
             services: vec![],
             providers: vec![],

@@ -11,6 +11,8 @@ use crate::keys::PublicKey;
 pub const MESH_NET: Ipv4Net = Ipv4Net::new_assert(Ipv4Addr::new(100, 64, 0, 0), 10);
 /// Where libtelio sends STUN requests inside the tunnel to a relay. No node gets it.
 pub const STUN_IP: Ipv4Addr = Ipv4Addr::new(100, 64, 0, 4);
+/// Where libtelio answers lookups of names inside the tunnel. No node gets it.
+pub const DNS_IP: Ipv4Addr = Ipv4Addr::new(100, 64, 0, 2);
 /// Inside the tunnel, so it doesn't depend on the ports in [`Stun`], and can't be one of them
 pub const STUN_PORT: u16 = 3478;
 
@@ -164,12 +166,15 @@ pub fn private(network: Ipv4Net) -> Result<Ipv4Net, NotPrivate> {
 #[error("no node in the network has the public key {0}")]
 pub struct NotListed(pub PublicKey);
 
-pub const NAME_RULE: &str = "a name has 1 to 63 lowercase letters, digits or dashes";
+pub const NAME_RULE: &str = "a name has 1 to 63 lowercase letters, digits or dashes, with no \
+     dash at either end, and doesn't start with xn--";
 
-/// Whether a node can be called this, see [`NAME_RULE`]
+/// Whether a node can be called this, see [`NAME_RULE`]. Hubs up to version 0.5.0 also allowed
+/// dashes at the ends and xn--, which libtelio's DNS server refuses.
 pub fn is_name(name: &str) -> bool {
     let valid = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
-    (1..=63).contains(&name.len()) && name.chars().all(valid)
+    let at_end = name.starts_with('-') || name.ends_with('-') || name.starts_with("xn--");
+    (1..=63).contains(&name.len()) && name.chars().all(valid) && !at_end
 }
 
 impl Network {
@@ -249,10 +254,21 @@ pub(crate) mod tests {
 
     #[test]
     fn names_fit_everywhere() {
-        for good in ["a", "my-laptop-2", &"x".repeat(63)] {
+        for good in ["a", "my-laptop-2", "7", "a--b", &"x".repeat(63)] {
             assert!(is_name(good), "{good}");
         }
-        for bad in ["", "My-Laptop", "a b", "a.b", "é", &"x".repeat(64)] {
+        for bad in [
+            "",
+            "My-Laptop",
+            "a b",
+            "a.b",
+            "é",
+            "-a",
+            "a-",
+            "-",
+            "xn--a",
+            &"x".repeat(64),
+        ] {
             assert!(!is_name(bad), "{bad}");
         }
     }

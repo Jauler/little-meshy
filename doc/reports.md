@@ -40,6 +40,8 @@ Automatic ones: one in 6 hours for the same cause and peer, 6 a day. That's kept
   devices with some traffic, 2 hours would have been 140 to 220 MB, so the 20 MB only held about
   15 minutes. Without them it's 18 to 60 MB: enough for 2 hours on a quiet device, and for
   about 40 minutes while many paths change. Calculated from logs of 10 minutes.
+- **Without the names that apps look up**, at every level, as these show which websites someone
+  visits. See [dns.md](dns.md#looked-up-names-stay-out-of-the-log).
 - **The admin chooses the level on the hub's page** (`log_level` in the settings, for all or for one
   device), such as `info` for a device with an SD card. `debug` is the default, as problems can't
   be reproduced later. It's only about this history: the normal log has its own filter, and
