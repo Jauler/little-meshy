@@ -2,7 +2,7 @@
 Description=little-meshy mesh VPN
 Documentation=https://github.com/Jauler/little-meshy
 Wants=network-online.target
-After=network-online.target
+After=network-online.target systemd-resolved.service
 
 [Service]
 Type=exec

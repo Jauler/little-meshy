@@ -82,6 +82,8 @@ pub struct TunnelSettings {
     pub routes: Vec<Route>,
     pub mtu: u32,
     pub left_out: Vec<App>,
+    /// For all lookups of apps in the tunnel. Without it they use those of the network.
+    pub dns_server: Option<String>,
 }
 
 /// What the app does for us

@@ -6,6 +6,7 @@
 
 mod convert;
 
+use std::net::IpAddr;
 use std::os::fd::OwnedFd;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
@@ -22,7 +23,7 @@ use tracing::{debug, trace, warn};
 use convert::ConnectedRelays;
 use meshy_core::config::Mesh;
 use meshy_core::keys::SecretKey;
-use meshy_core::transport::{Links, Transport};
+use meshy_core::transport::{Links, Names, Transport};
 use meshy_core::Cause;
 
 /// Marks libtelio's own packets on Linux, so that rules can keep them out of the tunnel
@@ -125,9 +126,10 @@ impl Transport for Telio {
         .await?
     }
 
-    async fn apply(&mut self, mesh: &Mesh) -> Result<(), Cause> {
-        let config = convert::config(mesh);
-        self.call(move |w| w.apply(config)).await?
+    async fn apply(&mut self, mesh: &Mesh, names: Option<&Names>) -> Result<(), Cause> {
+        let config = convert::config(mesh, names);
+        let upstream = names.map(convert::upstream);
+        self.call(move |w| w.apply(config, upstream)).await?
     }
 
     async fn links(&mut self) -> Result<Links, Cause> {
@@ -210,13 +212,23 @@ impl Worker {
 
     /// libtelio changes its peers one by one, in any order. If two of them had the same network
     /// in between, its WireGuard would end for good. So networks are taken away first.
-    fn apply(&self, config: Config) -> Result<(), Cause> {
+    ///
+    /// Without `upstream`, its DNS server is off.
+    fn apply(&self, config: Config, upstream: Option<Vec<IpAddr>>) -> Result<(), Cause> {
         let device = self.device()?;
+        if upstream.is_none() {
+            // First, as it would refuse the names
+            device.disable_magic_dns()?;
+        }
         if let Some(first) = convert::without_moved(&config, &device.external_nodes()?) {
             debug!("networks move to other peers, taking them away first");
             device.set_config(&Some(first))?;
         }
-        Ok(device.set_config(&Some(config))?)
+        device.set_config(&Some(config))?;
+        if let Some(upstream) = upstream {
+            device.enable_magic_dns(&upstream)?;
+        }
+        Ok(())
     }
 
     fn stop(&mut self) {
@@ -298,10 +310,206 @@ mod tests {
             &[&[ONE, TWO]],
         ];
         for networks in steps {
-            telio.apply(&keys.mesh(networks)).await.unwrap();
+            telio.apply(&keys.mesh(networks), None).await.unwrap();
             let peers = telio.links().await.unwrap().peers;
             assert_eq!(peers.len(), networks.len());
         }
+        telio.stop().await;
+    }
+
+    fn ip(arguments: &str) {
+        let mut ip = std::process::Command::new("ip");
+        let done = ip.args(arguments.split(' ')).status().unwrap();
+        assert!(done.success(), "ip {arguments}");
+    }
+
+    const A: u16 = 1;
+
+    /// Only one interface at a time can have the route to the DNS server
+    static ROUTE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    /// Asks libtelio's DNS server for an IPv4 address. Returns the answer's code and address.
+    async fn look_up(name: &str) -> Option<(u8, Option<[u8; 4]>)> {
+        let (code, data) = ask(name, A).await?;
+        Some((code, data.map(|d| d.try_into().unwrap())))
+    }
+
+    /// Returns the answer's code and the data of its last record
+    async fn ask(name: &str, kind: u16) -> Option<(u8, Option<Vec<u8>>)> {
+        let socket = tokio::net::UdpSocket::bind("100.64.1.1:0").await.unwrap();
+        let server = (meshy_core::config::DNS_IP, 53);
+        socket.connect(server).await.unwrap();
+        let mut query = vec![0, 7, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+        for label in name.split('.') {
+            query.push(label.len() as u8);
+            query.extend(label.as_bytes());
+        }
+        query.push(0);
+        query.extend(kind.to_be_bytes());
+        query.extend([0, 1]);
+        socket.send(&query).await.unwrap();
+        let mut answer = [0; 512];
+        let received = socket.recv(&mut answer);
+        let length = tokio::time::timeout(Duration::from_secs(9), received).await;
+        let answer = &answer[..length.ok()?.unwrap()];
+        assert_eq!(answer[..2], query[..2]);
+        // Name, type, class and time to live of the record come before its data
+        let record = &answer[query.len()..];
+        let name = match record.first() {
+            Some(0xC0..) => 2,
+            _ => query.len() - 16,
+        };
+        let data = (answer[7] > 0).then(|| record[name + 10..].to_vec());
+        Some((answer[3] & 15, data))
+    }
+
+    /// Answers everything with one record that has this data
+    async fn upstream(ip: [u8; 4], data: Vec<u8>) -> Arc<Mutex<u32>> {
+        let socket = tokio::net::UdpSocket::bind((IpAddr::from(ip), 53));
+        let socket = socket.await.unwrap();
+        let asked = Arc::new(Mutex::new(0));
+        let count = asked.clone();
+        tokio::spawn(async move {
+            let mut query = [0; 512];
+            loop {
+                let (_, from) = socket.recv_from(&mut query).await.unwrap();
+                *count.lock().unwrap() += 1;
+                let name = query[12..].iter().position(|b| *b == 0).unwrap();
+                let mut answer = query[..12 + name + 5].to_vec();
+                let kind = answer[12 + name + 1..][..2].to_vec();
+                answer[2..12].copy_from_slice(&[0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0]);
+                answer.extend([0xC0, 12]);
+                answer.extend(kind);
+                answer.extend([0, 1, 0, 0, 0, 1]);
+                answer.extend((data.len() as u16).to_be_bytes());
+                answer.extend(&data);
+                socket.send_to(&answer, from).await.unwrap();
+            }
+        });
+        asked
+    }
+
+    #[tokio::test]
+    async fn other_names_are_asked_elsewhere() {
+        let _route = ROUTE.lock().await;
+        let keys = Keys::new();
+        let mut telio = Telio::new(|| {}, None).unwrap();
+        keys.start(&mut telio, "names1").await;
+        ip("addr add 100.64.1.1/32 dev names1");
+        ip("link set names1 up");
+        ip("route add 100.64.0.0/10 dev names1");
+        let names = |upstream: &[[u8; 4]]| Names {
+            domain: "meshy".into(),
+            upstream: upstream.iter().map(|ip| (*ip).into()).collect(),
+        };
+        let mesh = keys.mesh(&[&[]]);
+        let silent = tokio::net::UdpSocket::bind("127.0.2.1:53").await.unwrap();
+        // One set of bytes that is right for a type, for each that apps use
+        let txt = [&[5][..], b"hello"].concat();
+        let srv = [0, 1, 0, 2, 0, 80, 1, b'a', 0].to_vec();
+        let https = [0, 1, 0, 0, 1, 0, 3, 2, b'h', b'2'].to_vec();
+        let kinds = [
+            ([127, 0, 2, 2], A, vec![192, 0, 2, 7]),
+            ([127, 0, 2, 3], 28, vec![7; 16]),
+            ([127, 0, 2, 4], 16, txt),
+            ([127, 0, 2, 5], 33, srv),
+            ([127, 0, 2, 6], 65, https),
+        ];
+        for (server, kind, data) in kinds {
+            let asked = upstream(server, data.clone()).await;
+            telio.apply(&mesh, Some(&names(&[server]))).await.unwrap();
+            let answer = ask("www.example", kind).await;
+            assert_eq!(answer, Some((0, Some(data))), "{kind}");
+            assert_eq!(ask("n2.meshy", A).await.unwrap().0, 0);
+            assert_eq!(*asked.lock().unwrap(), 1, "only for others");
+        }
+
+        let two = names(&[[127, 0, 2, 1], [127, 0, 2, 2]]);
+        telio.apply(&mesh, Some(&two)).await.unwrap();
+        // It may try the silent one first or later, which takes 5 s, and then avoids it
+        let mut slow = 0;
+        for name in [
+            "www1.example",
+            "www2.example",
+            "www3.example",
+            "www4.example",
+        ] {
+            let start = std::time::Instant::now();
+            assert_eq!(
+                look_up(name).await,
+                Some((0, Some([192, 0, 2, 7]))),
+                "{name}"
+            );
+            slow += u32::from(start.elapsed() > Duration::from_secs(1));
+        }
+        assert!(slow <= 1, "{slow}");
+        drop(silent);
+        telio.stop().await;
+    }
+
+    #[tokio::test]
+    async fn devices_are_found_by_their_names() {
+        const OK: u8 = 0;
+        const UNKNOWN: u8 = 3;
+        const REFUSED: u8 = 5;
+        let _route = ROUTE.lock().await;
+        let keys = Keys::new();
+        let mut telio = Telio::new(|| {}, None).unwrap();
+        let settings = Settings {
+            top_level_domain: "home".into(),
+            ..Default::default()
+        };
+        let tunnel = Tunnel::Neptun("names0".into());
+        let features = settings.features();
+        telio.start(&keys.0[0], &features, tunnel).await.unwrap();
+        ip("addr add 100.64.1.1/32 dev names0");
+        ip("link set names0 up");
+        ip("route add 100.64.0.0/10 dev names0");
+        let names = Names {
+            domain: "home".into(),
+            upstream: vec![],
+        };
+        let mut mesh = keys.mesh(&[&[], &[]]);
+        telio.apply(&mesh, Some(&names)).await.unwrap();
+
+        for (name, ip) in [
+            ("n1.home", [100, 64, 1, 1]),
+            ("n2.home", [100, 64, 1, 2]),
+            ("N3.Home", [100, 64, 1, 3]),
+            ("photos.n2.home", [100, 64, 1, 2]),
+        ] {
+            assert_eq!(look_up(name).await, Some((OK, Some(ip))), "{name}");
+        }
+        for name in ["n4.home", "a.photos.n2.home", "home"] {
+            let answer = look_up(name).await.unwrap();
+            assert_eq!(answer.1, None, "{name}");
+        }
+        assert_eq!(look_up("n4.home").await.unwrap().0, UNKNOWN);
+        // Nobody to ask, so it has to say so at once
+        for name in ["example.com", "n2.nord", "n2"] {
+            assert_eq!(look_up(name).await, Some((REFUSED, None)), "{name}");
+        }
+
+        // All that the hub allows, as libtelio refuses the whole mesh because of one bad name
+        for name in ["ab--c", "7", "nord", &"x".repeat(63)] {
+            mesh.peers[1].node.name = name.into();
+            telio.apply(&mesh, Some(&names)).await.unwrap();
+            let found = look_up(&format!("{name}.home")).await;
+            assert_eq!(found, Some((OK, Some([100, 64, 1, 3]))), "{name}");
+        }
+        // What older hubs allowed
+        for name in ["-a", "a-", "-", "xn--a"] {
+            mesh.peers[1].node.name = name.into();
+            telio.apply(&mesh, Some(&names)).await.unwrap();
+        }
+
+        mesh.peers.remove(1);
+        telio.apply(&mesh, Some(&names)).await.unwrap();
+        assert_eq!(look_up("n3.home").await, Some((UNKNOWN, None)));
+        telio.apply(&mesh, None).await.unwrap();
+        assert_eq!(look_up("n2.home").await, None, "off");
+        telio.apply(&mesh, Some(&names)).await.unwrap();
+        assert_eq!(look_up("n2.home").await, Some((OK, Some([100, 64, 1, 2]))));
         telio.stop().await;
     }
 
@@ -315,11 +523,14 @@ mod tests {
         };
         let mut telio = Telio::new(on_change, None).unwrap();
         keys.start(&mut telio, "end0").await;
-        telio.apply(&keys.mesh(&[&[ONE], &[TWO]])).await.unwrap();
+        telio
+            .apply(&keys.mesh(&[&[ONE], &[TWO]]), None)
+            .await
+            .unwrap();
         assert_eq!(telio.failure().await, None);
 
         // Not by `apply`, which prevents it
-        let exchanged = convert::config(&keys.mesh(&[&[TWO], &[ONE]]));
+        let exchanged = convert::config(&keys.mesh(&[&[TWO], &[ONE]]), None);
         let result = telio.call(move |w| w.device().unwrap().set_config(&Some(exchanged)));
         assert!(result.await.unwrap().is_err());
         let failure = loop {
@@ -336,7 +547,10 @@ mod tests {
         telio.stop().await;
         assert_eq!(telio.failure().await, None);
         keys.start(&mut telio, "end0").await;
-        telio.apply(&keys.mesh(&[&[TWO], &[ONE]])).await.unwrap();
+        telio
+            .apply(&keys.mesh(&[&[TWO], &[ONE]]), None)
+            .await
+            .unwrap();
         assert_eq!(telio.links().await.unwrap().peers.len(), 2);
         assert_eq!(telio.failure().await, None);
 
@@ -356,11 +570,11 @@ mod tests {
         keys.start(&mut telio, "off0").await;
         let mesh = keys.mesh(&[&[ONE], &[TWO]]);
         for _ in 0..20 {
-            telio.apply(&mesh).await.unwrap();
+            telio.apply(&mesh, None).await.unwrap();
             let off = telio.call(|w| w.device().unwrap().set_config(&None));
             off.await.unwrap().unwrap();
         }
-        telio.apply(&mesh).await.unwrap();
+        telio.apply(&mesh, None).await.unwrap();
         // Failures count after a second
         tokio::time::sleep(Duration::from_millis(1500)).await;
         assert_eq!(telio.failure().await, None);

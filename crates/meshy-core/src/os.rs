@@ -6,8 +6,9 @@ use std::net::Ipv4Addr;
 use ipnet::Ipv4Net;
 use serde::{Deserialize, Serialize};
 
-use crate::config::{Access, Mesh, MESH_NET};
+use crate::config::{Access, Mesh, DNS_IP, MESH_NET};
 use crate::keys::PublicKey;
+use crate::transport::Names;
 use crate::Cause;
 
 /// Everything the operating system should have set up. Always handed over as a whole.
@@ -24,6 +25,16 @@ pub struct OsState {
     /// Networks that others may reach through this node, and nothing else
     pub gateway_to: Vec<Access>,
     pub mtu: u32,
+    /// Nothing while names are off
+    pub name_server: Option<NameServer>,
+}
+
+/// Who knows the names of devices. The transport answers there, inside the tunnel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NameServer {
+    pub ip: Ipv4Addr,
+    /// What their names end with, without a dot
+    pub domain: String,
 }
 
 /// What the system makes of the networks behind nodes
@@ -55,7 +66,7 @@ impl OsState {
     /// The largest packet that fits in a WireGuard packet on a 1500 byte link
     const MTU: u32 = 1420;
 
-    pub fn for_mesh(mesh: &Mesh) -> Self {
+    pub fn for_mesh(mesh: &Mesh, names: Option<&Names>) -> Self {
         let networks = mesh.peers.iter().flat_map(|p| &p.networks);
         Self {
             key: mesh.node.key,
@@ -64,6 +75,10 @@ impl OsState {
             networks: networks.copied().collect(),
             gateway_to: mesh.gateway_to.clone(),
             mtu: Self::MTU,
+            name_server: names.map(|names| NameServer {
+                ip: DNS_IP,
+                domain: names.domain.clone(),
+            }),
         }
     }
 }
@@ -82,6 +97,10 @@ pub enum Applied<T> {
 pub trait Os: Send + 'static {
     /// What the transport needs to use the tunnel. Core only passes it on.
     type Tunnel: Send;
+
+    /// Whether the system sends lookups of all names to the [`NameServer`], and not only those
+    /// of devices. Then it has to pass on the others.
+    const ALL_LOOKUPS: bool;
 
     /// Prepares a tunnel, after removing one left behind by a crash
     fn open(
@@ -114,11 +133,12 @@ mod tests {
     #[test]
     fn the_whole_mesh_is_routed_into_the_tunnel() {
         let key = secret(1).public();
-        let state = OsState::for_mesh(&network(&[1, 2]).mesh_for(&key).unwrap());
+        let state = OsState::for_mesh(&network(&[1, 2]).mesh_for(&key).unwrap(), None);
         assert_eq!(state.address, Ipv4Addr::new(100, 64, 1, 1));
         assert_eq!(state.routes, [MESH_NET]);
         assert_eq!(state.key, key);
         assert!(state.networks.is_empty() && state.gateway_to.is_empty());
+        assert_eq!(state.name_server, None);
     }
 
     #[test]
@@ -130,7 +150,7 @@ mod tests {
             route("192.168.2.0/24", 3, None),
         ];
         let mesh = network.mesh_for(&secret(1).public()).unwrap();
-        let state = OsState::for_mesh(&mesh);
+        let state = OsState::for_mesh(&mesh, None);
         assert_eq!(
             state.networks,
             ["192.168.1.0/24", "192.168.2.0/24"].map(net)

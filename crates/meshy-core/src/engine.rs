@@ -4,6 +4,7 @@
 //! events that matter start a consolidation run: compare what is requested with what
 //! is, and fix the differences. A run that fails is repeated on the next event or tick.
 
+use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,7 +20,7 @@ use crate::os::{Applied, Os, OsState};
 use crate::settings::Settings;
 use crate::status::{Link, PeerStatus, Status};
 use crate::traffic::{Meter, Traffic};
-use crate::transport::{Links, Transport};
+use crate::transport::{Links, Names, Transport};
 use crate::Cause;
 
 /// The safety net for changes that no event told us about
@@ -107,19 +108,20 @@ fn bit(trigger: Trigger) -> u8 {
 }
 
 impl Handle {
-    /// Requests this network, and [features](Settings::features) for the transport.
-    /// Returns what couldn't be applied yet; the engine keeps trying.
+    /// Requests this network with these settings. Returns what couldn't be applied yet; the
+    /// engine keeps trying.
     pub async fn request(
         &self,
         key: SecretKey,
         mesh: Mesh,
-        features: Value,
+        settings: &Settings,
     ) -> Result<Vec<String>, Stopped> {
         let (reply, answer) = oneshot::channel();
         let wanted = Wanted {
             key,
             mesh,
-            features,
+            features: settings.features(),
+            dns_servers: settings.names.then(|| settings.dns_servers.clone()),
         };
         self.send(Event::Request(Box::new(wanted), reply))?;
         answer.await.map_err(|_| Stopped)
@@ -178,7 +180,10 @@ impl Handle {
 struct Wanted {
     key: SecretKey,
     mesh: Mesh,
+    /// For the transport, see [`Settings::features`]
     features: Value,
+    /// Who is asked for names that aren't ours. Nothing if devices have none.
+    dns_servers: Option<Vec<Ipv4Addr>>,
 }
 
 /// Features the transport didn't start with
@@ -200,6 +205,8 @@ struct Running {
     features: Value,
     /// What the transport accepted last. It has no way to ask for it.
     applied: Option<Mesh>,
+    /// Applied together with it
+    names: Option<Names>,
     /// The device moved, and the transport hasn't been told successfully yet
     reconnect: bool,
     /// The transport said that it can't work any more
@@ -378,10 +385,9 @@ where
             }
             // Some of it may still work, so it stays until then
         }
-        let os_state = OsState::for_mesh(&wanted.mesh);
         let mut running = match self.running.take() {
             Some(running) => running,
-            None => match self.launch(wanted, &os_state).await {
+            None => match self.launch(wanted).await {
                 Ok(running) => running,
                 Err(e) => {
                     let problem = format!("can't start the tunnel: {e}");
@@ -397,7 +403,10 @@ where
         }
         running.reconnect |= trigger == Trigger::NetworkChanged;
 
-        if let Err(e) = self.apply_mesh(&mut running, wanted).await {
+        // With the features that are in use, which aren't always the wanted ones
+        let names = Self::names(wanted, &running.features);
+        let os_state = OsState::for_mesh(&wanted.mesh, names.as_ref());
+        if let Err(e) = self.apply_mesh(&mut running, wanted, names).await {
             problems.push(format!("can't configure the mesh: {e}"));
         }
         match self.os.apply(&os_state).await {
@@ -458,16 +467,16 @@ where
 
     /// Without working features the device couldn't be reached, not even to correct them.
     /// So if it doesn't start with the wanted ones, others are tried.
-    async fn launch(&mut self, wanted: &Wanted, os_state: &OsState) -> Result<Running, Cause> {
+    async fn launch(&mut self, wanted: &Wanted) -> Result<Running, Cause> {
         if let Some(refused) = self.refused_of(wanted) {
             let instead = refused.instead.clone();
             debug!("starting without the features that didn't work");
-            return match self.start(wanted, &instead, os_state).await {
+            return match self.start(wanted, &instead).await {
                 Err(StartError::Tunnel(e) | StartError::Transport(e)) => Err(e),
                 Ok(running) => Ok(running),
             };
         }
-        let error = match self.start(wanted, &wanted.features, os_state).await {
+        let error = match self.start(wanted, &wanted.features).await {
             Ok(running) => {
                 self.good = Some(wanted.features.clone());
                 self.refused = None;
@@ -482,7 +491,7 @@ where
                 continue;
             }
             debug!(features = %other, "trying features that should work");
-            if let Ok(running) = self.start(wanted, &other, os_state).await {
+            if let Ok(running) = self.start(wanted, &other).await {
                 self.refused = Some(Refused {
                     features: wanted.features.clone(),
                     reason: error.to_string(),
@@ -495,14 +504,11 @@ where
         Err(error)
     }
 
-    async fn start(
-        &mut self,
-        wanted: &Wanted,
-        features: &Value,
-        os_state: &OsState,
-    ) -> Result<Running, StartError> {
+    async fn start(&mut self, wanted: &Wanted, features: &Value) -> Result<Running, StartError> {
         debug!("not running, starting");
-        let tunnel = self.os.open(os_state).await;
+        let names = Self::names(wanted, features);
+        let os_state = OsState::for_mesh(&wanted.mesh, names.as_ref());
+        let tunnel = self.os.open(&os_state).await;
         let tunnel = tunnel.map_err(StartError::Tunnel)?;
         debug!(tunnel = %self.os.describe(), "tunnel prepared, starting the transport");
         if let Err(e) = self.transport.start(&wanted.key, features, tunnel).await {
@@ -517,22 +523,38 @@ where
             key: wanted.key.clone(),
             features: features.clone(),
             applied: None,
+            names: None,
             reconnect: false,
             failed: false,
             links: Links::default(),
         })
     }
 
-    async fn apply_mesh(&mut self, running: &mut Running, wanted: &Wanted) -> Result<(), Cause> {
-        if running.applied.as_ref() == Some(&wanted.mesh) {
+    fn names(wanted: &Wanted, features: &Value) -> Option<Names> {
+        let servers = wanted.dns_servers.as_ref()?;
+        let upstream = if O::ALL_LOOKUPS { &servers[..] } else { &[] };
+        Some(Names {
+            domain: features["dns"]["tld"].as_str()?.to_owned(),
+            upstream: upstream.to_vec(),
+        })
+    }
+
+    async fn apply_mesh(
+        &mut self,
+        running: &mut Running,
+        wanted: &Wanted,
+        names: Option<Names>,
+    ) -> Result<(), Cause> {
+        if running.applied.as_ref() == Some(&wanted.mesh) && running.names == names {
             trace!("the transport has the wanted mesh");
             return Ok(());
         }
-        debug!(before = ?running.applied, wanted = ?wanted.mesh, "the mesh differs, applying it");
+        debug!(before = ?running.applied, wanted = ?wanted.mesh, ?names, "the mesh differs, applying it");
         // Unknown until it succeeds, so a failure is retried
         running.applied = None;
-        self.transport.apply(&wanted.mesh).await?;
+        self.transport.apply(&wanted.mesh, names.as_ref()).await?;
         running.applied = Some(wanted.mesh.clone());
+        running.names = names;
         Ok(())
     }
 
@@ -599,6 +621,11 @@ where
             tunnel: self.running.as_ref().map(|_| self.os.describe()),
             relay_connected: links.is_some_and(|l| l.relay_connected),
             peers: peers.collect(),
+            top_level_domain: self
+                .running
+                .as_ref()
+                .and_then(|r| r.names.as_ref())
+                .map(|n| n.domain.clone()),
             settings_problem: self.refused_of(wanted).map(|r| r.reason.clone()),
             // Not known here
             services: vec![],

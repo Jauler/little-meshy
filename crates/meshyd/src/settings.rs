@@ -68,7 +68,7 @@ impl Default for Settings {
             interface: "meshy0".into(),
             table: 1000,
             rule_priority: 100,
-            log: "info,telio=warn,neptun=warn".into(),
+            log: "info,telio=warn,neptun=warn,hickory=error".into(),
             test_services: false,
         }
     }

@@ -5,6 +5,7 @@
 //! only help when all devices share them. See `doc/battery.md` for the defaults.
 
 use std::collections::BTreeMap;
+use std::net::Ipv4Addr;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -12,7 +13,7 @@ use sha2::{Digest, Sha256};
 
 #[cfg(doc)]
 use crate::config::MeshPeer;
-use crate::config::{Direct, Mesh};
+use crate::config::{is_name, Direct, Mesh, MESH_NET};
 
 /// Where libtelio looks for addresses at which others can reach this device
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +47,12 @@ pub struct Settings {
     pub poll_minutes: u32,
     /// Devices up to version 0.3.0 always use debug
     pub log_level: LogLevel,
+    /// Whether devices are found by their names
+    pub names: bool,
+    /// What these names end with. It has to be the same everywhere, see [`ONLY_FOR_ALL`].
+    pub top_level_domain: String,
+    /// Who phones ask for all other names
+    pub dns_servers: Vec<Ipv4Addr>,
 
     // The rest are libtelio's features, see `features()` for their names there
     pub providers: Vec<Provider>,
@@ -69,6 +76,9 @@ pub struct Settings {
     #[cfg_attr(feature = "ts", ts(type = "Record<string, unknown>"))]
     pub extra: Map<String, Value>,
 }
+
+/// The settings in which no device can differ
+pub const ONLY_FOR_ALL: [&str; 1] = ["top_level_domain"];
 
 /// What a direct path carries per keepalive interval without any use: libtelio pings from
 /// both ends, 4 packets of 128 bytes, and WireGuard adds keepalives.
@@ -95,6 +105,9 @@ impl Default for Settings {
             relay_wake_minutes: 10,
             poll_minutes: 5,
             log_level: LogLevel::Debug,
+            names: true,
+            top_level_domain: "meshy".into(),
+            dns_servers: vec![Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::new(1, 0, 0, 1)],
             providers: vec![Provider::Local, Provider::Stun, Provider::Upnp],
             endpoint_interval_secs: 120,
             upgrade_bytes_per_sec: 120,
@@ -196,6 +209,18 @@ impl Settings {
             let text = "without any of these, no direct path can be found";
             problems.insert("providers", text.into());
         }
+        if let Some(text) = problem_of_domain(&self.top_level_domain) {
+            problems.insert("top_level_domain", text.into());
+        }
+        if let Some(text) = problem_of_servers(&self.dns_servers) {
+            problems.insert("dns_servers", text);
+        }
+        // The system has to know it too
+        let dns = self.extra.get("dns");
+        if dns.is_some_and(|dns| !dns.is_object() || dns.get("tld").is_some()) {
+            let text = "the top-level domain has a setting of its own, so dns.tld can't be here";
+            problems.insert("extra", text.into());
+        }
         problems
     }
 
@@ -241,10 +266,41 @@ impl Settings {
                 "use_built_in_root_certificates": true,
             },
             "multicast": self.multicast,
+            "dns": { "tld": self.top_level_domain },
         });
         merge(&mut features, &Value::Object(self.extra.clone()));
         features
     }
+}
+
+/// libtelio doesn't start with some of these, and with others it knows no names
+fn problem_of_domain(domain: &str) -> Option<&'static str> {
+    if domain.starts_with("xn--") {
+        return Some("it can't start with xn--");
+    }
+    if !is_name(domain) {
+        return Some("use 1 to 63 lowercase letters, digits or dashes, with no dash at either end");
+    }
+    if !domain.contains(|c: char| c.is_ascii_lowercase()) {
+        return Some("use at least one letter, as programs take names like a.1 for an address");
+    }
+    let is_taken = ["local", "localhost"].contains(&domain);
+    is_taken.then_some("every computer uses this one for something else already")
+}
+
+fn problem_of_servers(servers: &[Ipv4Addr]) -> Option<String> {
+    if servers.is_empty() {
+        return Some("phones need at least one, or they can't open websites".into());
+    }
+    let is_bad = |ip: &&Ipv4Addr| {
+        let nobody = ip.is_unspecified() || ip.is_broadcast() || ip.is_multicast();
+        // Devices would ask themselves, or each other in a circle
+        nobody || ip.is_loopback() || MESH_NET.contains(*ip)
+    };
+    let bad = servers.iter().find(is_bad)?;
+    Some(format!(
+        "{bad} can't be one, use DNS servers outside the mesh"
+    ))
 }
 
 fn merge(into: &mut Value, from: &Value) {
@@ -296,6 +352,7 @@ mod tests {
                 },
             },
             "multicast": false,
+            "dns": {"tld": "meshy"},
         });
         assert_eq!(settings.features(), expected);
     }
@@ -331,6 +388,84 @@ mod tests {
         assert_eq!(one.features(), all.features());
         assert_ne!(one.id(&mesh()), all.id(&mesh()));
         assert!(all.with(&overrides(json!({"log_level": "loud"}))).is_err());
+    }
+
+    #[test]
+    fn only_another_top_level_domain_needs_a_new_tunnel() {
+        let all = Settings::default();
+        let with = |value| all.with(&overrides(value)).unwrap();
+        for same in [json!({"names": false}), json!({"dns_servers": ["9.9.9.9"]})] {
+            assert_eq!(with(same.clone()).features(), all.features());
+            assert_ne!(with(same).id(&mesh()), all.id(&mesh()));
+        }
+        let other = with(json!({"top_level_domain": "home"}));
+        assert_eq!(other.features()["dns"]["tld"], "home");
+        assert!(all
+            .with(&overrides(json!({"dns_servers": ["::1"]})))
+            .is_err());
+    }
+
+    #[test]
+    fn bad_top_level_domains_are_refused() {
+        let problem = |domain: &str| {
+            let settings = Settings {
+                top_level_domain: domain.into(),
+                ..Default::default()
+            };
+            settings.problems().remove("top_level_domain")
+        };
+        for good in ["meshy", "a", "my-home", "com", "x1", &"x".repeat(63)] {
+            assert_eq!(problem(good), None, "{good}");
+        }
+        for bad in [
+            "",
+            "Meshy",
+            "a.b",
+            "-a",
+            "a-",
+            "é",
+            "xn--a",
+            "xn--bcher-kva",
+            "123",
+            "local",
+            "localhost",
+            &"x".repeat(64),
+        ] {
+            assert!(problem(bad).is_some(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn bad_dns_servers_are_refused() {
+        let problem = |servers: &[[u8; 4]]| {
+            let settings = Settings {
+                dns_servers: servers.iter().map(|ip| (*ip).into()).collect(),
+                ..Default::default()
+            };
+            settings.problems().remove("dns_servers")
+        };
+        for good in [&[[9, 9, 9, 9]][..], &[[192, 168, 1, 1], [8, 8, 8, 8]]] {
+            assert_eq!(problem(good), None);
+        }
+        assert!(problem(&[]).unwrap().contains("at least one"));
+        for bad in [[0; 4], [127, 0, 0, 53], [100, 64, 0, 2], [224, 0, 0, 251]] {
+            let text = problem(&[[9, 9, 9, 9], bad]).unwrap();
+            assert!(text.starts_with(&Ipv4Addr::from(bad).to_string()), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_top_level_domain_has_one_place() {
+        let problem = |extra| {
+            let settings = Settings {
+                extra: overrides(extra),
+                ..Default::default()
+            };
+            settings.problems().remove("extra")
+        };
+        assert_eq!(problem(json!({"dns": {"ttl_value": 5}})), None);
+        assert!(problem(json!({"dns": {"tld": "home"}})).is_some());
+        assert!(problem(json!({"dns": null})).is_some());
     }
 
     #[test]

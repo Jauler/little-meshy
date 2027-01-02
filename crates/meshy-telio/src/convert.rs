@@ -1,6 +1,7 @@
 //! Translates between our types and libtelio's.
 
 use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -10,9 +11,10 @@ use telio_core::telio_model::config::{Config, DirectMode, Peer, PeerBase, RelayS
 use telio_core::telio_model::features::{Features, PathType};
 use telio_core::telio_model::mesh;
 
-use meshy_core::config::{Direct, Mesh, MeshPeer, Node, Relay, STUN_PORT};
+use meshy_core::config::{is_name, Direct, Mesh, MeshPeer, Node, Relay, STUN_PORT};
 use meshy_core::status::Link;
 use meshy_core::traffic::Bytes;
+use meshy_core::transport::Names;
 use meshy_core::{keys, transport};
 
 /// libtelio ignores names it doesn't know, so a wrong one has no effect
@@ -20,29 +22,45 @@ pub fn features(features: &Value) -> Result<Features, serde_json::Error> {
     Features::deserialize(features)
 }
 
-pub fn config(mesh: &Mesh) -> Config {
+/// libtelio refuses names that don't end with its top-level domain, so without `names` its DNS
+/// server has to be off.
+pub fn config(mesh: &Mesh, names: Option<&Names>) -> Config {
     let servers = mesh.relays.iter().zip(1..).map(|(r, n)| server(r, n));
     Config {
-        this: base(&mesh.node),
-        peers: Some(mesh.peers.iter().map(peer_config).collect()),
+        this: base(&mesh.node, names),
+        peers: Some(mesh.peers.iter().map(|p| peer_config(p, names)).collect()),
         derp_servers: Some(servers.collect()),
         dns: None,
     }
 }
 
-fn base(node: &Node) -> PeerBase {
+pub fn upstream(names: &Names) -> Vec<IpAddr> {
+    names.upstream.iter().copied().map(Into::into).collect()
+}
+
+fn base(node: &Node, names: Option<&Names>) -> PeerBase {
+    let hostname = match names {
+        None => node.name.clone(),
+        Some(names) if is_name(&node.name) => format!("{}.{}", node.name, names.domain),
+        // From an older hub. libtelio would refuse the whole mesh because of it, so only this
+        // node can't be found by its name.
+        Some(names) => {
+            let ip = node.ip.to_string().replace('.', "-");
+            format!("{ip}.{}", names.domain)
+        }
+    };
     PeerBase {
         identifier: node.key.to_string(),
         public_key: PublicKey(*node.key.as_bytes()),
-        hostname: node.name.clone().into(),
+        hostname: hostname.into(),
         ip_addresses: Some(vec![node.ip.into()]),
         nickname: None,
     }
 }
 
-fn peer_config(peer: &MeshPeer) -> Peer {
+fn peer_config(peer: &MeshPeer, names: Option<&Names>) -> Peer {
     Peer {
-        base: base(&peer.node),
+        base: base(&peer.node, names),
         direct_mode: match peer.direct {
             Direct::Busy => DirectMode::OnDemand,
             Direct::Always => DirectMode::Always,
@@ -213,18 +231,26 @@ mod tests {
             networks: vec![format!("10.{n}.0.0/16").parse().unwrap()],
         };
         let peers = [(2, Direct::Busy), (3, Direct::Always), (4, Direct::Never)];
-        let config = config(&Mesh {
+        let mesh = Mesh {
             node: node(1),
             peers: peers.map(peer).into(),
             relays: vec![relay(8, true), relay(9, false)],
             gateway_to: vec![],
-        });
+        };
+        assert_eq!(config(&mesh, None).this.hostname.0.to_string(), "n1");
+        let names = Names {
+            domain: "meshy".into(),
+            upstream: vec![],
+        };
+        let config = config(&mesh, Some(&names));
         assert_eq!(config.this.public_key.0, [1; 32]);
+        assert_eq!(config.this.hostname.0.to_string(), "n1.meshy");
         let peers = config.peers.unwrap();
         let modes: Vec<_> = peers.iter().map(|p| p.direct_mode).collect();
         use DirectMode::*;
         assert_eq!(modes, [OnDemand, Always, Never]);
         assert_eq!(peers[1].public_key.0, [3; 32]);
+        assert_eq!(peers[1].hostname.0.to_string(), "n3.meshy");
         assert_eq!(peers[1].ip_addresses, Some(vec![node(3).ip.into()]));
         assert_eq!(peers[1].routed_subnets, ["10.3.0.0/16".parse().unwrap()]);
 
@@ -244,12 +270,13 @@ mod tests {
             direct: Direct::Busy,
             networks,
         };
-        let wanted = config(&Mesh {
+        let mesh = Mesh {
             node: node(1),
             peers: [(2, vec![one, two]), (3, vec![three])].map(peer).into(),
             relays: vec![],
             gateway_to: vec![],
-        });
+        };
+        let wanted = config(&mesh, None);
         let current = |two_is_at: u8| {
             [(2, one), (two_is_at, two)].map(|(n, network)| mesh::Node {
                 public_key: PublicKey([n; 32]),

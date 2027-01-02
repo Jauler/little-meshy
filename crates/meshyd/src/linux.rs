@@ -2,6 +2,7 @@
 //! mesh traffic to them. Everything goes through netlink.
 
 mod gateway;
+mod resolved;
 
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr};
@@ -28,6 +29,7 @@ use meshy_telio::{Tunnel, FWMARK};
 
 use crate::settings::{Adapter, Settings};
 use gateway::{Gateway, Wanted};
+use resolved::Resolved;
 
 /// From errno.h
 const ENODEV: i32 = 19;
@@ -41,6 +43,7 @@ pub struct Linux {
     /// Decided when the tunnel is opened
     kernel: bool,
     gateway: Gateway,
+    resolved: Resolved,
     /// As of the last `apply`
     networks: Networks,
 }
@@ -93,6 +96,7 @@ impl Linux {
         Ok(Self {
             netlink,
             gateway: Gateway::new(&settings.interface),
+            resolved: Resolved::new(&settings.interface),
             settings,
             kernel: false,
             networks: Networks::default(),
@@ -513,6 +517,8 @@ fn route_destination(route: &RouteMessage) -> Option<Ipv4Net> {
 
 impl Os for Linux {
     type Tunnel = Tunnel;
+    /// systemd-resolved only sends those of devices
+    const ALL_LOOKUPS: bool = false;
 
     async fn open(&mut self, wanted: &OsState) -> Result<Tunnel, Cause> {
         self.remove_leftover(wanted).await?;
@@ -543,7 +549,13 @@ impl Os for Linux {
             unknown: gateway::unknown(&wanted.gateway_to, &known),
             problem: result.as_ref().err().map(ToString::to_string),
         });
+        let names = self.resolved.apply(link.index, wanted.name_server.as_ref());
+        let names = names
+            .await
+            .map_err(context("devices can't be found by name"));
+        // Both were tried before one of them may fail
         changed |= result.map_err(context("others can't reach networks through this machine"))?;
+        changed |= names?;
         Ok(if changed {
             Applied::Changed
         } else {
@@ -606,6 +618,7 @@ pub(crate) mod tests {
             networks: vec![],
             gateway_to: vec![],
             mtu: 1420,
+            name_server: None,
         }
     }
 

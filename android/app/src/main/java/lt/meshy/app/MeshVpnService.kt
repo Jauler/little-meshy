@@ -129,6 +129,7 @@ class MeshVpnService : VpnService(), Platform {
         val builder = Builder().setSession("little-meshy").setMtu(settings.mtu.toInt())
             .addAddress(settings.address, 32)
         settings.routes.forEach { builder.addRoute(it.address, it.prefix.toInt()) }
+        settings.dnsServer?.let { builder.addDnsServer(it) }
         val missing = leaveOutInstalled(settings.leftOut.map { it.name }) {
             builder.addDisallowedApplication(it)
         }

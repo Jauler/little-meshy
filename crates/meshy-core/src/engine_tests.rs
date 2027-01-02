@@ -6,7 +6,7 @@ use tokio::time::sleep;
 
 use super::*;
 use crate::config::tests::{net, network, route, secret};
-use crate::os::{Gateway, Networks};
+use crate::os::{Gateway, NameServer, Networks};
 use crate::traffic::Bytes;
 use crate::transport::Peer;
 
@@ -25,6 +25,9 @@ struct World {
     /// Then it says it again right after each start
     fails_again: bool,
     tunnels: u32,
+    /// What the transport and the system were told about names last
+    names: Option<Names>,
+    name_server: Option<NameServer>,
 }
 
 #[derive(Clone, Default)]
@@ -101,7 +104,8 @@ impl Transport for Fake {
     async fn replace_tunnel(&mut self, tunnel: u32) -> Result<(), Cause> {
         self.call("replace", format!(" {tunnel}"))
     }
-    async fn apply(&mut self, mesh: &Mesh) -> Result<(), Cause> {
+    async fn apply(&mut self, mesh: &Mesh, names: Option<&Names>) -> Result<(), Cause> {
+        self.with(|w| w.names = names.cloned());
         let peers: Vec<_> = mesh.peers.iter().map(|p| p.node.name.as_str()).collect();
         self.call("mesh", format!(" {}", peers.join(",")))
     }
@@ -124,6 +128,7 @@ impl Transport for Fake {
 
 impl Os for Fake {
     type Tunnel = u32;
+    const ALL_LOOKUPS: bool = true;
     async fn open(&mut self, _: &OsState) -> Result<u32, Cause> {
         self.with(|w| w.tunnels += 1);
         self.call("open", String::new())?;
@@ -131,6 +136,7 @@ impl Os for Fake {
         Ok(self.with(|w| w.tunnels))
     }
     async fn apply(&mut self, wanted: &OsState) -> Result<Applied<u32>, Cause> {
+        self.with(|w| w.name_server = wanted.name_server.clone());
         if !self.with(|w| w.disturbed) {
             return Ok(Applied::Unchanged);
         }
@@ -187,7 +193,7 @@ impl tracing::Subscriber for Discard {
 }
 
 async fn request(handle: &Handle, own: u8, nodes: &[u8]) -> Result<Vec<String>, Stopped> {
-    request_with(handle, own, nodes, Settings::default().features()).await
+    request_with(handle, own, nodes, json!({})).await
 }
 
 async fn request_with(
@@ -197,7 +203,11 @@ async fn request_with(
     features: Value,
 ) -> Result<Vec<String>, Stopped> {
     let mesh = network(nodes).mesh_for(&secret(own).public()).unwrap();
-    handle.request(secret(own), mesh, features).await
+    let settings = Settings {
+        extra: serde_json::from_value(features).unwrap(),
+        ..Default::default()
+    };
+    handle.request(secret(own), mesh, &settings).await
 }
 
 async fn started(nodes: &[u8]) -> (Handle, Fake, JoinHandle<()>) {
@@ -237,8 +247,8 @@ async fn the_status_has_the_networks_that_can_be_used() {
         route("10.0.0.0/8", 1, None),
     ];
     let mesh = network.mesh_for(&secret(1).public()).unwrap();
-    let features = Settings::default().features();
-    handle.request(secret(1), mesh, features).await.unwrap();
+    let settings = Settings::default();
+    handle.request(secret(1), mesh, &settings).await.unwrap();
     let status = handle.status().await.unwrap().unwrap();
     assert_eq!(status.peers[0].networks, [net("192.168.1.0/24")]);
     assert_eq!(status.gateway_to[0].network, net("10.0.0.0/8"));
@@ -699,6 +709,64 @@ async fn features_that_do_not_work_are_replaced_by_the_last_ones() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn devices_are_found_by_name_unless_it_is_turned_off() {
+    let (handle, fake, _task) = started(&[1, 2]).await;
+    let told = || fake.with(|w| (w.names.clone(), w.name_server.clone()));
+    let domain = || async { handle.status().await.unwrap().unwrap().top_level_domain };
+    let set = |settings: Settings| {
+        let mesh = network(&[1, 2]).mesh_for(&secret(1).public()).unwrap();
+        let handle = &handle;
+        async move { handle.request(secret(1), mesh, &settings).await.unwrap() }
+    };
+    let wanted = |domain: &str, upstream: &[[u8; 4]]| {
+        let names = Names {
+            domain: domain.into(),
+            upstream: upstream.iter().map(|ip| (*ip).into()).collect(),
+        };
+        let server = NameServer {
+            ip: crate::config::DNS_IP,
+            domain: domain.into(),
+        };
+        (Some(names), Some(server))
+    };
+    assert_eq!(told(), wanted("meshy", &[[1, 1, 1, 1], [1, 0, 0, 1]]));
+    assert_eq!(domain().await.as_deref(), Some("meshy"));
+    fake.log();
+
+    let mut settings = Settings {
+        dns_servers: vec![[9, 9, 9, 9].into()],
+        ..Default::default()
+    };
+    assert!(set(settings.clone()).await.is_empty());
+    assert_eq!(told(), wanted("meshy", &[[9, 9, 9, 9]]));
+    assert_eq!(fake.log(), ["mesh n2"], "no new tunnel");
+
+    settings.names = false;
+    assert!(set(settings.clone()).await.is_empty());
+    assert_eq!(told(), (None, None));
+    assert_eq!(domain().await, None);
+    assert_eq!(fake.log(), ["mesh n2"], "no new tunnel");
+
+    settings.names = true;
+    settings.top_level_domain = "home".into();
+    assert!(set(settings.clone()).await.is_empty());
+    assert_eq!(told(), wanted("home", &[[9, 9, 9, 9]]));
+    assert!(fake.log().contains(&"start 2".into()));
+
+    // The transport still has the last one, so the system has to have it too
+    settings.top_level_domain = "bad".into();
+    settings.extra = serde_json::from_value(json!({"bad": true})).unwrap();
+    assert_eq!(set(settings).await.len(), 1);
+    assert_eq!(told(), wanted("home", &[[9, 9, 9, 9]]));
+
+    // Not even the features say what the names end with
+    request_with(&handle, 1, &[1, 2], json!({"dns": null}))
+        .await
+        .unwrap();
+    assert_eq!(told(), (None, None));
+}
+
+#[tokio::test(start_paused = true)]
 async fn without_any_working_features_the_defaults_are_used() {
     let (handle, fake, _task) = spawn();
     let bad = json!({"bad": true, "mark": "bad"});
@@ -744,11 +812,8 @@ async fn quiet_peers_are_not_called_offline() {
     assert_eq!(links().await, [Link::Idle, Link::Direct]);
 
     // With keepalives through the relay, one that is on would be connected
-    let settings = Settings {
-        keepalive_relayed_secs: 25,
-        ..Default::default()
-    };
-    request_with(&handle, 1, &[1, 2, 3], settings.features())
+    let keepalive = json!({"wireguard": {"persistent_keepalive": {"proxying": 25}}});
+    request_with(&handle, 1, &[1, 2, 3], keepalive)
         .await
         .unwrap();
     assert_eq!(links().await, [Link::Offline, Link::Direct]);
@@ -764,8 +829,8 @@ async fn a_permanent_path_to_one_peer_needs_no_new_tunnel() {
 
     let mut mesh = network(&[1, 2, 3]).mesh_for(&secret(1).public()).unwrap();
     mesh.peers[0].direct = Direct::Always;
-    let features = Settings::default().features();
-    let problems = handle.request(secret(1), mesh, features).await.unwrap();
+    let settings = Settings::default();
+    let problems = handle.request(secret(1), mesh, &settings).await.unwrap();
     assert!(problems.is_empty());
     assert_eq!(fake.log(), ["mesh n2,n3"]);
 

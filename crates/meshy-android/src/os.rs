@@ -51,6 +51,7 @@ fn settings(wanted: &OsState, left_out: &LeftOut) -> TunnelSettings {
             .map(route)
             .collect(),
         mtu: wanted.mtu,
+        dns_server: wanted.name_server.as_ref().map(|s| s.ip.to_string()),
         left_out: left_out.get(),
     }
 }
@@ -67,6 +68,8 @@ impl Android {
 
 impl Os for Android {
     type Tunnel = Tunnel;
+    /// Each app has one DNS server for everything
+    const ALL_LOOKUPS: bool = true;
 
     async fn open(&mut self, wanted: &OsState) -> Result<Tunnel, Cause> {
         let settings = settings(wanted, &self.left_out);
@@ -137,6 +140,7 @@ mod tests {
             networks: vec![],
             gateway_to: vec![],
             mtu: 1420,
+            name_server: None,
         }
     }
 

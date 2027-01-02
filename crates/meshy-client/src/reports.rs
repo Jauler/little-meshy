@@ -36,8 +36,10 @@ use crate::history::{list, now, History};
 use crate::FileError;
 
 /// What the history has at debug level. neptun would write a line for each packet. The others
-/// write down all that the kernel says, each second, which was 70 to 90% of the history.
-const DETAILED: &str = "debug,neptun=info,neli=info,telio_wg::wg=info,telio_network_monitors=info";
+/// write down all that the kernel says, each second, which was 70 to 90% of the history. The names
+/// that apps look up are nobody's business, and the last two would write down each of them.
+const DETAILED: &str = "debug,neptun=info,neli=info,telio_wg::wg=info,\
+    telio_network_monitors=info,telio_dns=info,hickory=error";
 /// What causes a report. neptun also calls it an error when somebody sends it a wrong packet,
 /// such as one of a session from before a restart.
 const ERRORS: &str = "error,neptun=off";
@@ -431,8 +433,8 @@ impl<'w> FormatFields<'w> for Fields {
 fn history_filter(level: LogLevel) -> EnvFilter {
     EnvFilter::new(match level {
         LogLevel::Debug => DETAILED,
-        LogLevel::Info => "info",
-        LogLevel::Warn => "warn",
+        LogLevel::Info => "info,hickory=error",
+        LogLevel::Warn => "warn,hickory=error",
     })
 }
 
@@ -560,6 +562,26 @@ mod tests {
         assert!(!has("news at warn") && has("trouble at warn"), "{log}");
         assert!(has("a detail at debug"), "{log}");
         assert_eq!(log.matches("changing the level").count(), 2, "{log}");
+    }
+
+    #[test]
+    fn names_that_apps_look_up_are_not_kept() {
+        let folder = Folder::new("names");
+        let reports = reports(&folder);
+        let log = tracing_subscriber::registry().with(reports.layer());
+        tracing::subscriber::with_default(log, || {
+            for level in [LogLevel::Debug, LogLevel::Info, LogLevel::Warn] {
+                reports.set_level(level);
+                debug!(target: "telio_dns::forward", "forwarding lookup: secret.example");
+                info!(target: "hickory_server::server", "query: secret.example");
+                warn!(target: "hickory_proto::xfer", "no answer for secret.example");
+                warn!(target: "telio_dns::forward", "a lookup failed");
+            }
+        });
+        reports.keep(String::new()).unwrap();
+        let log = &waiting(&reports)[0];
+        assert!(!log.contains("secret"), "{log}");
+        assert_eq!(log.matches("a lookup failed").count(), 3, "{log}");
     }
 
     #[test]
